@@ -7,6 +7,7 @@ local_directories=(
   ".build"
   ".arduino-cache"
   ".local"
+  ".arduino"
 )
 
 for directory in "${local_directories[@]}"; do

@@ -117,7 +117,9 @@ Compile checks should not download, install, or update anything. They generate
 an ignored worktree-local Arduino CLI config at `.local/arduino-cli.yaml` that
 points to the shared toolchain directories, then compile the selected sketch
 with explicit ignored build output under `.build/` and build-cache configuration
-pointing to `.arduino-cache/`.
+pointing to `.arduino-cache/`. Checks compile with `--fqbn` instead of Arduino
+CLI profiles so that profile dependency handling cannot install anything during
+a normal compile check.
 
 Windows:
 
@@ -131,7 +133,7 @@ Linux / Codex Cloud / GitHub Actions:
 ./scripts/check-arduino.sh
 ```
 
-The active Arduino profile is `nano33iot` and targets `arduino:samd:nano_33_iot`.
+The default FQBN is `arduino:samd:nano_33_iot`.
 Root compile checks use `sketches/AutoTerraController/` as the default production sketch. Hardware test sketches remain under `hardware-tests/` and can be compiled by setting `SKETCH=hardware-tests/<test-folder>`.
 
 Windows hardware-test compile:
@@ -164,7 +166,8 @@ Worktree-local generated files can be removed safely with:
 
 The Codex App cleanup script, if configured, should use only the worktree
 cleanup script. It removes `.build/`, `.arduino-cache/`, and `.local/` from the
-current worktree and does not touch the shared Arduino CLI toolchain.
+current worktree, also removes legacy `.arduino/` worktree-local data, and does
+not touch the shared Arduino CLI toolchain.
 
 The shared Arduino CLI toolchain should not be removed by automatic Codex
 cleanup. For manual project-end cleanup only, remove it with:

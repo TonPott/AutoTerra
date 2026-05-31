@@ -33,9 +33,12 @@ Hardware test compile:
   - `.\scripts\check-arduino.ps1`
 - Linux/macOS: `SKETCH=hardware-tests/i2c-bus-scan ./scripts/check-arduino.sh`
 
-Hardware test folders normally do not contain their own `sketch.yaml`; therefore the scripts compile them with `--fqbn arduino:samd:nano_33_iot`.
+Compile checks use `--fqbn arduino:samd:nano_33_iot` by default, including for
+hardware test folders. They do not use Arduino CLI profiles because profile
+dependency handling can install missing dependencies.
 
-If a future test needs its own profile, add a local `sketch.yaml` to that test folder deliberately.
+If a future test needs a different board target, set `FQBN` deliberately when
+running the check script.
 
 If a compile check reports that the Arduino toolchain is not prepared, run the
 setup script once:

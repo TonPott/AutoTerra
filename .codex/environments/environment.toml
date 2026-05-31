@@ -17,6 +17,12 @@ script = ".\\scripts\\setup-arduino.ps1"
 [cleanup]
 script = ""
 
+[cleanup.darwin]
+script = "scripts/cleanup-worktree.sh"
+
+[cleanup.linux]
+script = "scripts/cleanup-worktree.sh"
+
 [cleanup.win32]
 script = "powershell -ExecutionPolicy Bypass -File .\\scripts\\cleanup-worktree.ps1"
 
