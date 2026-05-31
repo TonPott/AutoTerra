@@ -154,6 +154,7 @@ Responsibilities:
 - read persistent blobs at boot,
 - validate minimal headers,
 - copy EEPROM data into RAM config/runtime,
+- store the firmware-side RGBW table for User Presets 1-4 in the config blob,
 - write EEPROM on changes,
 - avoid constant EEPROM reads during runtime.
 
@@ -216,7 +217,10 @@ Responsibilities:
 - store IR address and command codes,
 - store remote-button table,
 - store factory preset command mapping,
-- store user preset command mapping if applicable.
+- store User Preset 1-4 command mapping if applicable,
+- store direct IR command mapping.
+
+`IRMap` does not own the editable firmware-side RGBW table for User Presets 1-4. That configuration belongs to runtime configuration and persistent storage.
 
 No timing or send logic belongs here.
 
@@ -238,6 +242,7 @@ Responsibilities:
 
 - compute local fade between RGBW states,
 - use RGBW levels 0..10,
+- accept already resolved RGBW targets, including User Presets resolved through the stored RGBW table,
 - support resume from elapsed time,
 - report fade progress and completion,
 - request IR commands through `IRControl`.
@@ -252,6 +257,9 @@ Responsibilities:
 - handle manual commands,
 - handle stand-alone triggers,
 - handle HA schedule triggers,
+- resolve target presets into RGBW values,
+- use the persistent firmware-side RGBW table for User Presets 1-4,
+- handle Home Assistant User Preset RGBW editor saves by updating RAM and requesting persistent storage,
 - store fade recovery data,
 - decide when to use fallback,
 - interact with TCS34725 validation.
@@ -425,9 +433,11 @@ Responsibilities:
 
 - create ArduinoHA device,
 - define all HA entities,
+- define User Preset RGBW editor entities,
 - publish values,
 - receive commands,
 - translate HA commands into module calls,
+- translate User Preset RGBW editor actions into `LightRuntime` calls,
 - publish availability,
 - republish state after reconnect.
 
