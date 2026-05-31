@@ -6,7 +6,8 @@ $RepoFullPath = [System.IO.Path]::GetFullPath($RepoRoot).TrimEnd([System.IO.Path
 $LocalDirectories = @(
     ".build",
     ".arduino-cache",
-    ".local"
+    ".local",
+    ".arduino"
 )
 
 foreach ($Directory in $LocalDirectories) {

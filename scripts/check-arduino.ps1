@@ -139,7 +139,6 @@ Assert-ArduinoToolchainPrepared
 $DefaultSketch = "sketches/AutoTerraController"
 $Sketch = if ($env:SKETCH) { $env:SKETCH } else { $DefaultSketch }
 $Fqbn = if ($env:FQBN) { $env:FQBN } else { "arduino:samd:nano_33_iot" }
-$Profile = if ($env:PROFILE) { $env:PROFILE } else { "nano33iot" }
 
 $SketchPath = if ([System.IO.Path]::IsPathRooted($Sketch)) {
     $Sketch
@@ -154,8 +153,4 @@ $BuildCachePath = Join-Path $RepoRoot ".arduino-cache"
 New-Item -ItemType Directory -Force -Path $BuildPath | Out-Null
 New-Item -ItemType Directory -Force -Path $BuildCachePath | Out-Null
 
-if (Test-Path (Join-Path $SketchPath "sketch.yaml")) {
-    arduino-cli compile --profile $Profile --build-path $BuildPath $SketchPath
-} else {
-    arduino-cli compile --fqbn $Fqbn --build-path $BuildPath $SketchPath
-}
+arduino-cli compile --fqbn $Fqbn --build-path $BuildPath $SketchPath

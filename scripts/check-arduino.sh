@@ -142,7 +142,6 @@ assert_arduino_toolchain_prepared
 
 FQBN="${FQBN:-arduino:samd:nano_33_iot}"
 SKETCH="${SKETCH:-$DEFAULT_SKETCH}"
-PROFILE="${PROFILE:-nano33iot}"
 
 case "$SKETCH" in
   /*) SKETCH_PATH="$SKETCH" ;;
@@ -155,8 +154,4 @@ BUILD_CACHE_PATH="$REPO_ROOT/.arduino-cache"
 
 mkdir -p "$BUILD_PATH" "$BUILD_CACHE_PATH"
 
-if [[ -f "$SKETCH_PATH/sketch.yaml" ]]; then
-  arduino-cli compile --profile "$PROFILE" --build-path "$BUILD_PATH" "$SKETCH_PATH"
-else
-  arduino-cli compile --fqbn "$FQBN" --build-path "$BUILD_PATH" "$SKETCH_PATH"
-fi
+arduino-cli compile --fqbn "$FQBN" --build-path "$BUILD_PATH" "$SKETCH_PATH"

@@ -128,7 +128,7 @@ checks must use `scripts/check-arduino` and must not run setup unless the user
 explicitly asks for setup.
 
 - `scripts/setup-arduino` may use the network to install or update the shared Arduino CLI toolchain.
-- `scripts/check-arduino` must only compile and must not install cores, install libraries, or update indexes.
+- `scripts/check-arduino` must only verify prepared dependencies and compile with `--fqbn`; it must not install cores, install libraries, update indexes, or use Arduino CLI profiles that could install dependencies implicitly.
 - If the toolchain is missing, report that setup is required instead of modifying dependencies.
 - All Codex worktrees reuse the shared Arduino CLI toolchain from `AUTOTERRA_ARDUINO_HOME`, or the platform default if that variable is unset.
 - Codex cleanup should only run `scripts/cleanup-worktree`, not `scripts/cleanup-arduino-toolchain`.
