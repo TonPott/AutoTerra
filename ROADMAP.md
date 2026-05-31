@@ -55,6 +55,9 @@ It does not redefine current requirements. The target behavior remains documente
 - Test the TCS34725 Clear-channel light on/off detection in the actual room.
 - Test NTC readings with the chosen 8.2 kΩ reference resistor voltage divider.
 - Evaluate analog reference strategy only if NTC readings show unacceptable noise or drift.
+- Run the SHT45 hardware test to validate basic measurement, the `0x44` I2C address, and read-error reporting before implementing the production sensor module.
+- Keep SHT45 threshold and warning behavior in firmware/Home Assistant logic; do not treat SHT45 as having SHT31-style hardware alert registers.
+- Leave SHT45 heater behavior as an optional later evaluation topic and do not mark it validated until real hardware results are documented.
 - Confirm relay module wiring and mains safety outside firmware scope.
 
 ## Validated findings
