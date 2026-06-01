@@ -10,8 +10,8 @@ The sketch file is:
 
 This test verifies:
 
-- D5 frequency input wiring.
-- D5 `INPUT_PULLUP` behavior.
+- A1 frequency input wiring.
+- A1 `INPUT_PULLUP` behavior.
 - Interrupt pulse counting on the selected edge.
 - Raw frequency calculation.
 - Nominal level classification with tolerance.
@@ -33,14 +33,14 @@ This test verifies:
 
 ## Wiring summary
 
-- Sensor signal output -> D5
-- D5 is configured as `INPUT_PULLUP`
+- Sensor signal output -> A1
+- A1 is configured as `INPUT_PULLUP`
 - Sensor GND -> Arduino GND
-- Sensor output connected to D5 must be 3.3 V safe
+- Sensor output connected to A1 must be 3.3 V safe
 - The sensor is a frequency-output sensor, not an I2C device
 - Do not connect this sensor to the I2C bus
 
-Verify the sensor output voltage before connecting it to D5.
+Verify the sensor output voltage before connecting it to A1.
 
 ## How to run
 
@@ -75,7 +75,7 @@ prints a warning.
 ## Measurement method
 
 - The sketch uses `Arduino.h` only.
-- D5 is attached with `attachInterrupt(digitalPinToInterrupt(5), ...)`.
+- A1 is attached with `attachInterrupt(digitalPinToInterrupt(PIN_LIQUID_SENSOR), ...)`.
 - Falling edges are counted.
 - Pulse count is stored in a `volatile` counter.
 - The main loop reads the counter atomically with `noInterrupts()` / `interrupts()`.
@@ -107,15 +107,15 @@ The diagnostic water-height calculation uses:
 water_height_mm = SENSOR_TOP_TO_TANK_BOTTOM_MM - detected_level_depth_from_top_mm
 ```
 
-The sketch defines this placeholder calibration:
+The current test setup uses this calibration:
 
 ```cpp
-const float SENSOR_TOP_TO_TANK_BOTTOM_MM = 100.0f;
+const float SENSOR_TOP_TO_TANK_BOTTOM_MM = 155.0f;
 ```
 
-This is a test value only. Change it to match the real tank setup before using
-the mm diagnostic. Production firmware will receive this calibration from Home
-Assistant and store it in EEPROM.
+This is the measured test setup value used for the manual run below. Production
+firmware will receive this calibration from Home Assistant and store it in
+EEPROM.
 
 For `NO_LIQUID`, this test prints water height as `0.0 mm`. For `UNKNOWN`, water
 height is unavailable and the CSV field is left empty.
@@ -164,7 +164,7 @@ Expected measurement fields:
 
 ## Safety notes
 
-- Verify the sensor output is 3.3 V safe before connecting it to D5.
+- Verify the sensor output is 3.3 V safe before connecting it to A1.
 - Use a common ground between the sensor and Arduino.
 - Confirm wiring before applying power near water.
 - This test does not control the pump relay.
@@ -172,14 +172,15 @@ Expected measurement fields:
 
 ## Result notes
 
-TODO: Add measured results after hardware test.
+Manual test result, 2026-06-01:
 
-- Observed frequency without liquid:
-- Observed frequency at Level 1:
-- Observed frequency at Level 2:
-- Observed frequency at Level 3:
-- Observed frequency at Level 4:
-- Classification stability:
-- Warnings/errors observed:
-- Whether 10% tolerance appears appropriate:
-- Real sensor-top-to-tank-bottom calibration distance, if known:
+- A1 was used because D5 does not provide the required external interrupt behavior on the Nano 33 IoT.
+- Observed frequency without liquid: mostly 20.0 Hz, occasional 20.5 Hz.
+- Observed frequency at Level 1: 50.0-50.5 Hz.
+- Observed frequency at Level 2: 100.5-101.0 Hz after transition, with one transition sample at 97.0 Hz still within tolerance.
+- Observed frequency at Level 3: 201.5-202.0 Hz after transition, with one transition sample at 197.0 Hz still within tolerance.
+- Observed frequency at Level 4: 403.0-403.5 Hz.
+- Classification stability: stable at each held level after transition samples.
+- Warnings/errors observed: expected `UNKNOWN` classifications during level transitions at 22.5 Hz and 233.0 Hz.
+- Whether 10% tolerance appears appropriate: yes for this manual run.
+- Real sensor-top-to-tank-bottom calibration distance: 155.0 mm.

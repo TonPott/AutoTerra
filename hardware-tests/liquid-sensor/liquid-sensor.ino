@@ -1,6 +1,7 @@
 #include <Arduino.h>
 
-const uint8_t PIN_LIQUID_SENSOR = 5;
+const uint8_t PIN_LIQUID_SENSOR = A1;
+const char* PIN_LIQUID_SENSOR_NAME = "A1";
 
 const unsigned long SERIAL_WAIT_TIMEOUT_MS = 3000;
 const unsigned long MEASUREMENT_WINDOW_MS = 2000;
@@ -10,11 +11,10 @@ const float SENSOR_TOTAL_HEIGHT_MM = 78.2f;
 const float LEVEL4_DEPTH_FROM_TOP_MM = 24.4f;
 const float LEVEL_SPACING_MM = 16.0f;
 
-// Placeholder for this manual test only. Change this to the measured distance
-// from the sensor top edge to the tank bottom before using the mm diagnostic.
-// Production firmware will receive this calibration from Home Assistant and
-// store it in EEPROM.
-const float SENSOR_TOP_TO_TANK_BOTTOM_MM = 100.0f;
+// Manual test setup calibration: measured distance from the sensor top edge to
+// the tank bottom. Production firmware will receive this calibration from Home
+// Assistant and store it in EEPROM.
+const float SENSOR_TOP_TO_TANK_BOTTOM_MM = 155.0f;
 
 const uint8_t FILTER_SAMPLE_COUNT = 4;
 
@@ -177,7 +177,9 @@ void printStartupBanner() {
   Serial.println(F("AutoTerra manual hardware test: liquid level sensor"));
   Serial.println(F("Target board: Arduino Nano 33 IoT"));
   Serial.println(F("Sensor: CQRobot multi-point photoelectric liquid level sensor"));
-  Serial.println(F("Signal pin: D5 configured as INPUT_PULLUP"));
+  Serial.print(F("Signal pin: "));
+  Serial.print(PIN_LIQUID_SENSOR_NAME);
+  Serial.println(F(" configured as INPUT_PULLUP"));
   Serial.println(F("Sensor output type: frequency signal, not I2C"));
   Serial.println(F("Interrupt edge counted: FALLING"));
   Serial.print(F("Measurement window: "));
@@ -202,7 +204,9 @@ void printStartupBanner() {
   Serial.print(F("Test-only sensor-top-to-tank-bottom calibration: "));
   Serial.print(SENSOR_TOP_TO_TANK_BOTTOM_MM, 1);
   Serial.println(F(" mm"));
-  Serial.println(F("WARNING: Verify the sensor output is 3.3 V safe before connecting it to D5."));
+  Serial.print(F("WARNING: Verify the sensor output is 3.3 V safe before connecting it to "));
+  Serial.print(PIN_LIQUID_SENSOR_NAME);
+  Serial.println(F("."));
   Serial.println(F("WARNING: Common GND is required."));
   Serial.println(F("WARNING: This test does not control the pump relay."));
   Serial.println(F("Production pump cutoff is local and based on NO_LIQUID / 20 Hz."));
@@ -215,13 +219,17 @@ bool configureLiquidInterrupt() {
   int interruptNumber = digitalPinToInterrupt(PIN_LIQUID_SENSOR);
 
   if (interruptNumber == NOT_AN_INTERRUPT) {
-    Serial.println(F("FATAL: D5 does not map to an external interrupt on this board."));
+    Serial.print(F("FATAL: "));
+    Serial.print(PIN_LIQUID_SENSOR_NAME);
+    Serial.println(F(" does not map to an external interrupt on this board."));
     Serial.println(F("Frequency data will not be faked. Stop and verify the board target before testing."));
     return false;
   }
 
   attachInterrupt(interruptNumber, liquidPulseIsr, FALLING);
-  Serial.println(F("Liquid sensor interrupt attached on D5 falling edges."));
+  Serial.print(F("Liquid sensor interrupt attached on "));
+  Serial.print(PIN_LIQUID_SENSOR_NAME);
+  Serial.println(F(" falling edges."));
   return true;
 }
 
