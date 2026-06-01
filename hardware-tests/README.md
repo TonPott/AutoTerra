@@ -74,4 +74,8 @@ requires downloads during the next setup.
 - Document wiring before uploading a test sketch.
 - Never test mains wiring from a sketch without a safe physical setup.
 - Production firmware must not depend on test-only code.
-- Findings from tests should be copied back into `ROADMAP.md`, `HARDWARE.md`, `SPEC.md`, or `DECISIONS.md` when they change requirements or validate open assumptions.
+- Each hardware test README is the primary place for wiring under test, exact sketch behavior, compile/upload instructions, expected Serial output, raw result lines, measured values, manual observations, and test-specific warnings or limitations.
+- If a test confirms expected behavior without changing requirements, it can be referenced briefly in `ROADMAP.md` when useful.
+- If a test changes requirements or a pin assignment, update the relevant hardware-test README with raw observations, `DECISIONS.md` with the accepted decision and rationale, `HARDWARE.md` / `SPEC.md` / `MODULES.md` with the new target state, and `ROADMAP.md` only for remaining follow-up work.
+- Do not copy large raw result tables into `ROADMAP.md`.
+- Do not place historical rationale only in test READMEs if it affects future design decisions; put the accepted rationale in `DECISIONS.md`.

@@ -64,12 +64,12 @@ Main external modules:
 - `HA_DASHBOARD.md` - initial dashboard design ideas
 - `HA_AUTOMATIONS.md` - Home Assistant automation responsibilities
 - `HARDWARE.md` - physical build, wiring, pin map, and signal-level overview
-- `ROADMAP.md` - open tasks, validation work, risks, and implementation phases
-- `DECISIONS.md` - accepted design decisions and rationale
+- `ROADMAP.md` - open work, validation still required, risks, and deferred decisions
+- `DECISIONS.md` - accepted design decisions and rationale, not a changelog
 - `AGENTS.md` - Codex working rules for this repository
 - `libraries.txt` - required Arduino libraries and their roles
 - `sketches/AutoTerraController/` - production firmware sketch and Arduino profile
-- `hardware-tests/` - manual hardware validation sketches and test documentation
+- `hardware-tests/` - manual test sketches and detailed test results
 
 ## Important Design Decisions
 

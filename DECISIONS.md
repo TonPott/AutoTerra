@@ -4,7 +4,9 @@
 
 This document records important AutoTerra design decisions and the reasoning behind them.
 
-It is not a commit changelog. It exists to help future contributors understand why the current design is shaped the way it is.
+It exists to help future contributors understand why the current design is shaped the way it is.
+
+`DECISIONS.md` is not a commit changelog, not a complete chronological project history, and not the place for every raw hardware test result.
 
 ## Decision format
 
@@ -24,6 +26,16 @@ Why this decision was made.
 
 Consequences:
 What this means for the project.
+
+Add a decision entry when:
+
+- a pin assignment changes,
+- a hardware test changes the accepted design,
+- an architectural choice is accepted,
+- a previously open question is resolved,
+- a future contributor would need to know why the current design is the way it is.
+
+Raw test data should remain in the relevant hardware-test README. Follow-up work should remain in `ROADMAP.md`. Current target-state documents must be updated separately when a decision changes requirements.
 
 ## Accepted decisions
 

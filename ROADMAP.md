@@ -4,7 +4,16 @@
 
 This document tracks open tasks, validation work, implementation phases, known risks, and deferred decisions for AutoTerra.
 
-It does not redefine current requirements. The target behavior remains documented in `SPEC.md`, `MODULES.md`, `entity-model.md`, `HA_DASHBOARD.md`, `HA_AUTOMATIONS.md`, and `libraries.txt`.
+It does not redefine current requirements. The target behavior remains documented in `SPEC.md`, `MODULES.md`, `HARDWARE.md`, `entity-model.md`, `HA_DASHBOARD.md`, `HA_AUTOMATIONS.md`, and `libraries.txt`.
+
+## Document scope
+
+- `ROADMAP.md` tracks open tasks, validation work still required, implementation phases, known risks, and deferred decisions.
+- It is not the canonical place for detailed hardware test logs or raw measurement tables.
+- Detailed test results belong in `hardware-tests/.../README.md`.
+- Accepted design rationale belongs in `DECISIONS.md`.
+- Current requirements belong in `SPEC.md`, `MODULES.md`, `HARDWARE.md`, `entity-model.md`, `HA_DASHBOARD.md`, `HA_AUTOMATIONS.md`, and `libraries.txt`.
+- This file may include concise completed-test references only when they help explain remaining work.
 
 ## Documentation phase
 

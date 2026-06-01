@@ -93,14 +93,21 @@ This repository contains the Arduino firmware documentation and later the firmwa
 ## Documentation rules
 
 - Keep terminology consistent with `SPEC.md`.
+- Requirement documents such as `SPEC.md`, `MODULES.md`, `entity-model.md`, `HA_DASHBOARD.md`, and `HA_AUTOMATIONS.md` describe the current target state.
 - Update `MODULES.md` when module responsibilities change.
 - Update `entity-model.md` when Home Assistant entities change.
 - Update `libraries.txt` and `sketches/AutoTerraController/sketch.yaml` together when dependencies change.
 - `HARDWARE.md` is the central place for physical wiring, pin map, power domains, and signal-level notes.
 - If pin assignments or wiring change, update `HARDWARE.md` together with `SPEC.md` and `MODULES.md`.
 - Do not scatter wiring-only details only across module documents.
-- Open tasks, validation work, known risks, and deferred decisions belong in `ROADMAP.md`.
-- Accepted design rationale belongs in `DECISIONS.md`.
+- `hardware-tests/.../README.md` stores detailed test setup, raw results, measured values, warnings, and manual notes for that specific hardware test.
+- `ROADMAP.md` stores open tasks, next steps, validation still required, known risks, and deferred decisions.
+- `ROADMAP.md` may contain short references to completed tests, but it must not become a detailed test log.
+- `DECISIONS.md` stores accepted design decisions with rationale and consequences.
+- `DECISIONS.md` is not a commit changelog and not a complete chronological project history.
+- When a hardware test changes a requirement or pin assignment, document raw measurements in the relevant hardware-test README, the accepted design decision in `DECISIONS.md`, remaining follow-up work in `ROADMAP.md`, and the current target state in `SPEC.md`, `HARDWARE.md`, or `MODULES.md` as appropriate.
+- Do not duplicate long raw result tables into `ROADMAP.md` or `DECISIONS.md`.
+- Do not leave superseded wiring or pin assignments in target-state documents except where explicitly marked as historical rationale in `DECISIONS.md`.
 - Requirement documents should describe the current target state and should not be cluttered with implementation TODOs unless the uncertainty is itself part of the requirement.
 - Do not create `Credentials.example.h` during documentation-only work. Create it together with the first WiFi/MQTT implementation, and include only credentials that are actually required by that implementation.
 - Finalize `HA_DASHBOARD.md` and `HA_AUTOMATIONS.md` only after firmware entities are stable.
