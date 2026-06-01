@@ -56,6 +56,7 @@ void printStartupBanner() {
   Serial.print(F(" bit, max count "));
   Serial.println(ADC_MAX_COUNT);
   Serial.println(F("Library: NTC_Thermistor 1.1.4 compatible 10-bit ADC path"));
+  Serial.println(F("Temperature units: one NTC_Thermistor Kelvin reading converted to Celsius and Fahrenheit for a consistent line."));
   Serial.print(F("Reference resistor: "));
   Serial.print(REFERENCE_RESISTOR_OHM, 1);
   Serial.println(F(" ohm"));
@@ -109,10 +110,10 @@ void printMeasurement() {
   double resistanceOhm = NAN;
   const bool resistanceValid = calculateNtcResistance(rawAdc, resistanceOhm);
 
-  // These calls use the NTC_Thermistor library's own averaged conversion path.
-  const double temperatureC = thermistor.readCelsius();
-  const double temperatureF = thermistor.readFahrenheit();
+  // Use one library conversion per line so C/F/K describe the same averaged reading.
   const double temperatureK = thermistor.readKelvin();
+  const double temperatureC = temperatureK - 273.15;
+  const double temperatureF = temperatureC * 1.8 + 32.0;
 
   Serial.println();
   Serial.print(F("#"));

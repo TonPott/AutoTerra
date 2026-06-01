@@ -69,6 +69,7 @@ SKETCH=hardware-tests/ntc-water-temp ./scripts/check-arduino.sh
 - `NTC_Thermistor`
 - The repository currently pins `NTC_Thermistor` version `1.1.4`.
 - Version 1.1.4 uses a fixed 10-bit ADC maximum internally, so this test explicitly configures 10-bit ADC resolution and prints the configured max ADC count.
+- The sketch takes one `NTC_Thermistor` Kelvin reading per measurement line and derives Celsius and Fahrenheit from that value so all printed units describe the same averaged reading.
 
 ## Expected Serial output
 
@@ -109,9 +110,10 @@ Each measurement prints:
 
 ## Result notes
 
-- Room/water reference condition: TODO
-- Observed raw ADC: TODO
-- Observed Celsius/Fahrenheit/Kelvin: TODO
-- Response when warming the NTC: TODO
-- Errors/warnings observed: TODO
-- Whether the 8.2 kOhm reference resistor works acceptably: TODO
+- Compile result: passed for `hardware-tests/ntc-water-temp` on `arduino:samd:nano_33_iot`.
+- Observed initial raw ADC: approximately `537.85` to `539.75` of `1023`.
+- Observed initial diagnostic NTC resistance: approximately `9.09 kOhm` to `9.16 kOhm`.
+- Observed initial temperature output: approximately `26.7 deg C` to `27.4 deg C`, with Fahrenheit and Kelvin output present.
+- Response when warming the NTC: raw ADC fell from approximately `539` to approximately `469`, diagnostic resistance fell from approximately `9.15 kOhm` to approximately `6.95 kOhm`, and reported Celsius rose to approximately `33.7 deg C`.
+- Errors/warnings observed: no near-rail ADC warnings were reported in the provided run.
+- 8.2 kOhm reference resistor assessment: acceptable for the tested wiring and temperature response; keep documenting any later noise, drift, or calibration concerns if they appear.

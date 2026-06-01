@@ -53,9 +53,7 @@ It does not redefine current requirements. The target behavior remains documente
 - Evaluate the 6-hour stabilization rule with the real water surface behavior.
 - Test the immediate pump cutoff at the `without liquid` level.
 - Test the TCS34725 Clear-channel light on/off detection in the actual room.
-- Test NTC water temperature readings with the chosen 8.2 kΩ reference resistor voltage divider; the manual hardware test validates A0 wiring, ADC range, NTC_Thermistor conversion, and Celsius/Fahrenheit/Kelvin output.
-- Do not mark the NTC water temperature hardware test completed until real hardware results are documented.
-- If the NTC test confirms the wiring, production `WaterTempNtc` can use the documented 8.2 kΩ / B3950 / 10K / 25 °C parameters.
+- Use the documented 8.2 kΩ / B3950 / 10K / 25 °C parameters for production `WaterTempNtc` unless later calibration, noise, or drift evidence requires adjustment.
 - Evaluate analog reference strategy only if NTC readings show unacceptable noise or drift.
 - Confirm relay module wiring and mains safety outside firmware scope.
 
@@ -87,6 +85,11 @@ It does not redefine current requirements. The target behavior remains documente
 - Confirmed DS3231 RTC time readout, RTClib Alarm1 setup, Alarm1 flag reporting, D2 INT/SQW active-LOW alarm behavior, and D2 returning HIGH after clearing and disabling Alarm1.
 - Confirmed AT24C32 EEPROM write/read verification at test offset `0x0F00`.
 - Observed D8 32kHz prepared input as HIGH during the test; 32kHz pulse counting was intentionally not performed.
+- Manual NTC water temperature test completed successfully.
+- Confirmed A0 reading behavior with the documented 3.3 V -> 8.2 kΩ fixed resistor -> A0 -> B3950 10K NTC -> GND divider.
+- Observed raw ADC values away from both rails, approximately `538` initially and approximately `469` after warming the NTC.
+- Confirmed that warming the NTC lowered raw ADC and diagnostic resistance while increasing reported temperature.
+- Confirmed NTC_Thermistor-based temperature output with Celsius, Fahrenheit, and Kelvin values.
 
 ## Home Assistant validation tasks
 
