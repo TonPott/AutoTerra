@@ -110,9 +110,6 @@ The Serial output should include:
 
 ## Result Notes
 
-- Initialization result: TODO
-- Observed temperature range: TODO
-- Observed humidity range: TODO
-- Read stability: TODO
-- Errors observed: TODO
-- Final validated address: TODO
+- Initialization result: passed
+- Errors observed: User induced only
+- Final validated address: `0x44`
