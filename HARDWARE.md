@@ -31,7 +31,6 @@ The Arduino performs local hardware control and safety logic. Home Assistant pro
 D2   DS3231 INT/SQW                 INPUT_PULLUP
 D3   IR LED driver                  OUTPUT / handled by IRremote
 D4   TCS34725 LED control           OUTPUT, default LOW = LED off, HIGH = LED on
-D5   water level frequency input    INPUT_PULLUP
 D6   shared fan PWM driver          OUTPUT, inverted through 2N3904
 D7   TCS34725 INT                   INPUT_PULLUP, open-drain, optional / prepared
 D8   DS3231 32kHz output            INPUT_PULLUP, optional / prepared
@@ -39,6 +38,7 @@ D9   fan 1 tach                     INPUT, external 10 kΩ pull-up to 3.3 V
 D10  fan 2 tach                     INPUT, external 10 kΩ pull-up to 3.3 V
 D11  pump relay control             OUTPUT, safe default pump off
 A0   NTC water temperature          analog input
+A1   water level frequency input    INPUT_PULLUP, interrupt-capable
 A4   I2C SDA                        DS3231 / AT24C32 / SHT45 / TCS34725
 A5   I2C SCL                        DS3231 / AT24C32 / SHT45 / TCS34725
 ```
@@ -91,7 +91,7 @@ The bus must remain 3.3 V safe for the Nano 33 IoT.
 | SHT45 | 3.3 V safe module supply | A4 SDA, A5 SCL | Air temperature and humidity. Tested hardware confirmed address `0x44`; firmware may hardcode it later. |
 | TCS34725 AngelTCS34725US / TCS34725FN | 3.3 V safe module supply | A4 SDA, A5 SCL, D4 LED, D7 INT optional | D4 LOW = LED off, HIGH = LED on. INT is open-drain and uses INPUT_PULLUP. |
 | B3950 10K NTC | 3.3 V divider supply | A0 | 3.3 V -> 8.2 kΩ reference resistor -> A0 -> B3950 NTC -> GND. |
-| CQRobot multi-point liquid level sensor | Sensor supply per module requirements, output must be 3.3 V safe | D5 | Frequency-output sensor, not I2C. D5 uses INPUT_PULLUP. |
+| CQRobot multi-point liquid level sensor | Sensor supply per module requirements, output must be 3.3 V safe | A1 | Frequency-output sensor, not I2C. A1 uses INPUT_PULLUP and supports the required interrupt. |
 | Two Noctua NF-A4x20 5V PWM fans | +5 V fan supply | D6 PWM driver, D9 fan 1 tach, D10 fan 2 tach | Shared 2N3904 PWM driver, separate tach inputs. |
 | Pump relay module | Relay module supply per module requirements | D11 | D11 commands relay input. Safe default is pump off. |
 | IR LED driver | Driver supply per circuit requirements | D3 | Driven by IRremote. Detailed driver circuit may be documented later. |
@@ -123,10 +123,10 @@ Tach wiring:
 
 ## Water level sensor wiring
 
-- Signal output connects to D5.
-- D5 is configured as INPUT_PULLUP.
+- Signal output connects to A1.
+- A1 is configured as INPUT_PULLUP.
 - The sensor is a frequency-output sensor, not I2C.
-- The sensor output connected to D5 must be 3.3 V compatible.
+- The sensor output connected to A1 must be 3.3 V compatible.
 
 ## Pump relay wiring
 

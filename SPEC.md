@@ -460,7 +460,7 @@ Level 4:       400 Hz
 
 The sensor shall be read using a digital interrupt-capable input with INPUT_PULLUP.
 
-The assigned pin is **D5**, because D2 is used for RTC interrupt and D3 is used for IR.
+The assigned pin is **A1**, because the sensor input must support external interrupt counting on the Arduino Nano 33 IoT.
 
 ### 8.2 Measurement and publication
 
@@ -738,7 +738,6 @@ A previous isolated test confirmed that a sensor entity can be used successfully
 D2   DS3231 INT/SQW                 INPUT_PULLUP
 D3   IR LED driver                  OUTPUT / handled by IRremote
 D4   TCS34725 LED control           OUTPUT, default LOW = LED off, HIGH = LED on
-D5   water level frequency input    INPUT_PULLUP
 D6   shared fan PWM driver          OUTPUT, inverted through 2N3904
 D7   TCS34725 INT                   INPUT_PULLUP, open-drain, optional / prepared
 D8   DS3231 32kHz output            INPUT_PULLUP, optional / prepared
@@ -746,6 +745,7 @@ D9   fan 1 tach                     INPUT, external 10 kΩ pull-up to 3.3 V
 D10  fan 2 tach                     INPUT, external 10 kΩ pull-up to 3.3 V
 D11  pump relay control             OUTPUT, safe default pump off
 A0   NTC water temperature          analog input
+A1   water level frequency input    INPUT_PULLUP, interrupt-capable
 A4   I2C SDA                        DS3231 / AT24C32 / SHT45 / TCS34725
 A5   I2C SCL                        DS3231 / AT24C32 / SHT45 / TCS34725
 ```

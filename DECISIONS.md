@@ -307,6 +307,20 @@ Wiring optional signals from the start avoids later rewiring if these functions 
 Consequences:
 These functions may be initialized safely even when not actively used in v1. TCS34725 INT and DS3231 32kHz remain optional prepared inputs; v1 does not depend on them.
 
+## 2026-06-01 – Liquid level sensor frequency input uses A1, not D5
+
+Status:
+Accepted
+
+Decision:
+The CQRobot multi-point liquid level sensor frequency output uses A1 with `INPUT_PULLUP` and interrupt-based pulse counting. D5 is not used for this sensor.
+
+Reason:
+The original D5 assignment was based on a ChatGPT recommendation during early pin planning. Hardware test work showed that D5 is not suitable for the required external interrupt-based frequency input on the Arduino Nano 33 IoT, while A1 works for this test case.
+
+Consequences:
+The project pin map, hardware wiring documentation, and liquid sensor hardware test use A1 for the water level frequency input. Production `LiquidSensor` implementation must use A1 unless this decision is deliberately revisited.
+
 ## Superseded decisions
 
 No superseded decisions are recorded yet.
