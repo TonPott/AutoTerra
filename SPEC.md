@@ -174,8 +174,22 @@ Some factory presets may be dynamic in the real lamp. For local fade calculation
 Required tables:
 
 - static table for factory presets,
-- mutable table for user presets,
+- mutable firmware-side RGBW table for User Presets 1-4,
 - IR command table for remote-control simulation.
+
+The physical lamp stores its User Presets internally through the original remote-control workflow. The Arduino cannot directly program those lamp-internal preset memory slots.
+
+The firmware shall keep its own editable RGBW model for User Presets 1-4. This firmware-side model is used for:
+
+- local fade calculations,
+- stand-alone schedule targets,
+- Home Assistant schedule targets,
+- status reporting,
+- restart recovery.
+
+Home Assistant shall provide a User Preset RGBW editor for this firmware-side model. For each User Preset 1-4, the editor shall allow manual R/G/B/W values from 0 to 10 and shall send the updated values to the Arduino. Editor changes shall be stored persistently in the AT24C32 EEPROM.
+
+Changing values in the Home Assistant editor shall not automatically change the lamp-internal User Preset memory. If the user changes a User Preset on the physical lamp through the original remote workflow, the matching firmware-side RGBW values must also be updated in the Home Assistant editor.
 
 ## 4. Light verification sensor
 
@@ -612,7 +626,7 @@ Store:
 - water level calibration,
 - pump cutoff threshold / level,
 - light sensor calibration values,
-- user presets.
+- firmware-side RGBW table for User Presets 1-4.
 
 ### 11.2 Runtime recovery data
 

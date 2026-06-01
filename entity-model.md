@@ -143,6 +143,28 @@ HA sends:
 | `ha_schedule_fade_duration` | Number | HA → Arduino | duration |
 | `ha_schedule_trigger_timestamp` | Number or command field | HA → Arduino | timestamp |
 
+When a stand-alone or HA schedule target is a User Preset, the firmware resolves that target through the stored firmware-side RGBW table for User Presets 1-4.
+
+### User Preset RGBW editor
+
+The editor updates the firmware-side RGBW model only. It does not program the lamp-internal User Preset memory; changing the actual lamp preset still requires the original remote-control workflow.
+
+| Entity | Type | Direction | Notes |
+|---|---|---|---|
+| `user_preset_editor_index` | Select | HA → Arduino | values: USER_1, USER_2, USER_3, USER_4 |
+| `user_preset_editor_r` | Number | HA → Arduino | red channel for selected User Preset, range 0..10 |
+| `user_preset_editor_g` | Number | HA → Arduino | green channel for selected User Preset, range 0..10 |
+| `user_preset_editor_b` | Number | HA → Arduino | blue channel for selected User Preset, range 0..10 |
+| `user_preset_editor_w` | Number | HA → Arduino | white channel for selected User Preset, range 0..10 |
+| `user_preset_editor_load` | Button | HA → Arduino | optional convenience action to load stored RGBW values for the selected User Preset into the editor entities, if supported |
+| `user_preset_editor_save` | Button | HA → Arduino | saves editor R/G/B/W values to the selected User Preset and persists them in EEPROM |
+
+Required workflow:
+
+1. select User Preset 1, 2, 3, or 4,
+2. set R/G/B/W values from 0 to 10,
+3. save the values to the Arduino.
+
 The exact HA UI can be finalized after firmware entities are working.
 
 ## 4. Fan curve entities
@@ -229,7 +251,7 @@ Values set from Home Assistant and stored in EEPROM:
 - water level calibration
 - pump cutoff level
 - light sensor calibration values
-- user presets
+- firmware-side RGBW table for User Presets 1-4
 
 ## 7. Availability behavior
 

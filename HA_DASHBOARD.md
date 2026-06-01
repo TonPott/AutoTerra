@@ -58,6 +58,15 @@ HA schedule mode:
 - dashboard may not directly configure everything in v1,
 - HA automations or a schedule card can trigger target preset and fade duration.
 
+User Preset RGBW editor:
+
+- select User Preset 1, 2, 3, or 4,
+- number controls for R/G/B/W values from 0 to 10,
+- optional `user_preset_editor_load` button,
+- `user_preset_editor_save` Save/Apply button,
+- visible note: "This updates the firmware-side RGBW model only.",
+- visible note: "To change the actual lamp preset, save the preset on the lamp using the original remote workflow as well."
+
 ### 2.3 Fan control
 
 Show:

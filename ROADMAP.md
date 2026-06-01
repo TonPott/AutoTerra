@@ -44,6 +44,12 @@ It does not redefine current requirements. The target behavior remains documente
 - Phase 6: fault handling, fallback behavior, reconnect republishing.
 - Phase 7: integration testing and dashboard/automation refinement.
 
+Open implementation tasks:
+
+- Implement User Preset RGBW editor entities.
+- Persist the User Preset RGBW table in the config blob.
+- Ensure schedule and fade logic resolve User Presets through the stored RGBW model.
+
 ## Hardware validation tasks
 
 - Manual hardware validation sketches and test documentation live under [`hardware-tests/`](hardware-tests/README.md).
@@ -53,8 +59,11 @@ It does not redefine current requirements. The target behavior remains documente
 - Test the immediate pump cutoff at the `without liquid` level during production firmware validation.
 - Test the pump relay separately in the pump relay hardware test.
 - Test the TCS34725 Clear-channel light on/off detection in the actual room.
-- Test NTC readings with the chosen 8.2 kΩ reference resistor voltage divider.
+- Use the documented 8.2 kΩ / B3950 / 10K / 25 °C parameters for production `WaterTempNtc` unless later calibration, noise, or drift evidence requires adjustment.
 - Evaluate analog reference strategy only if NTC readings show unacceptable noise or drift.
+- Run the SHT45 hardware test to validate basic measurement, the `0x44` I2C address, and read-error reporting before implementing the production sensor module.
+- Keep SHT45 threshold and warning behavior in firmware/Home Assistant logic; do not treat SHT45 as having SHT31-style hardware alert registers.
+- Leave SHT45 heater behavior as an optional later evaluation topic and do not mark it validated until real hardware results are documented.
 - Confirm relay module wiring and mains safety outside firmware scope.
 
 ## Validated findings
@@ -85,6 +94,11 @@ It does not redefine current requirements. The target behavior remains documente
 - Confirmed DS3231 RTC time readout, RTClib Alarm1 setup, Alarm1 flag reporting, D2 INT/SQW active-LOW alarm behavior, and D2 returning HIGH after clearing and disabling Alarm1.
 - Confirmed AT24C32 EEPROM write/read verification at test offset `0x0F00`.
 - Observed D8 32kHz prepared input as HIGH during the test; 32kHz pulse counting was intentionally not performed.
+- Manual NTC water temperature test completed successfully.
+- Confirmed A0 reading behavior with the documented 3.3 V -> 8.2 kΩ fixed resistor -> A0 -> B3950 10K NTC -> GND divider.
+- Observed raw ADC values away from both rails, approximately `538` initially and approximately `469` after warming the NTC.
+- Confirmed that warming the NTC lowered raw ADC and diagnostic resistance while increasing reported temperature.
+- Confirmed NTC_Thermistor-based temperature output with Celsius, Fahrenheit, and Kelvin values.
 
 ## Home Assistant validation tasks
 
@@ -94,6 +108,7 @@ It does not redefine current requirements. The target behavior remains documente
 - Validate state republishing after MQTT reconnect.
 - Validate that module availability and fault entities behave clearly in the dashboard.
 - Validate the pump sensor-failure warning near the pump control before allowing manual override workflows.
+- Validate the Home Assistant workflow for selecting, editing, and saving User Preset 1-4 RGBW values.
 - Defer final Lovelace dashboard and automation YAML until entity names and types are stable.
 
 ## Known technical risks
