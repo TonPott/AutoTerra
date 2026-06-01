@@ -49,9 +49,11 @@ It does not redefine current requirements. The target behavior remains documente
 - Manual hardware validation sketches and test documentation live under [`hardware-tests/`](hardware-tests/README.md).
 - Integrate the v1 fan PWM-to-RPM calibration table from the accepted `analogWrite()` results.
 - Test fan tach readings with separate external 10 kΩ pull-ups to 3.3 V.
-- Test the water level sensor frequencies in the real tank.
-- Evaluate the 6-hour stabilization rule with the real water surface behavior.
-- Test the immediate pump cutoff at the `without liquid` level.
+- Use the `hardware-tests/liquid-sensor` sketch to validate D5 frequency input, nominal frequency classification, tolerance assumptions, and diagnostic mm conversion.
+- Do not mark the liquid sensor test completed until real hardware results are documented for all nominal levels.
+- Evaluate the 6-hour stabilization rule with the real water surface behavior during production firmware validation.
+- Test the immediate pump cutoff at the `without liquid` level during production firmware validation.
+- Test the pump relay separately in the pump relay hardware test.
 - Test the TCS34725 Clear-channel light on/off detection in the actual room.
 - Test NTC readings with the chosen 8.2 kΩ reference resistor voltage divider.
 - Evaluate analog reference strategy only if NTC readings show unacceptable noise or drift.
