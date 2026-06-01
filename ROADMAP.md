@@ -49,7 +49,6 @@ It does not redefine current requirements. The target behavior remains documente
 - Manual hardware validation sketches and test documentation live under [`hardware-tests/`](hardware-tests/README.md).
 - Integrate the v1 fan PWM-to-RPM calibration table from the accepted `analogWrite()` results.
 - Test fan tach readings with separate external 10 kΩ pull-ups to 3.3 V.
-- Use the `hardware-tests/liquid-sensor` sketch to validate A1 frequency input, nominal frequency classification, tolerance assumptions, and diagnostic mm conversion.
 - Evaluate the 6-hour stabilization rule with the real water surface behavior during production firmware validation.
 - Test the immediate pump cutoff at the `without liquid` level during production firmware validation.
 - Test the pump relay separately in the pump relay hardware test.
@@ -86,10 +85,6 @@ It does not redefine current requirements. The target behavior remains documente
 - Confirmed DS3231 RTC time readout, RTClib Alarm1 setup, Alarm1 flag reporting, D2 INT/SQW active-LOW alarm behavior, and D2 returning HIGH after clearing and disabling Alarm1.
 - Confirmed AT24C32 EEPROM write/read verification at test offset `0x0F00`.
 - Observed D8 32kHz prepared input as HIGH during the test; 32kHz pulse counting was intentionally not performed.
-- Manual liquid sensor test completed successfully on A1 after D5 proved unsuitable for the required interrupt-based frequency input.
-- Observed without-liquid frequency near 20 Hz, Level 1 near 50 Hz, Level 2 near 100 Hz, Level 3 near 200 Hz, and Level 4 near 400 Hz.
-- Observed 10% classification tolerance appearing appropriate for the manual liquid sensor run, with brief `UNKNOWN` classifications only during transitions.
-- Documented the measured liquid sensor top-to-tank-bottom calibration distance as 155.0 mm for the manual test setup.
 
 ## Home Assistant validation tasks
 

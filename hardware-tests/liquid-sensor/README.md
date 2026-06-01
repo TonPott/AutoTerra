@@ -174,7 +174,6 @@ Expected measurement fields:
 
 Manual test result, 2026-06-01:
 
-- A1 was used because D5 does not provide the required external interrupt behavior on the Nano 33 IoT.
 - Observed frequency without liquid: mostly 20.0 Hz, occasional 20.5 Hz.
 - Observed frequency at Level 1: 50.0-50.5 Hz.
 - Observed frequency at Level 2: 100.5-101.0 Hz after transition, with one transition sample at 97.0 Hz still within tolerance.
