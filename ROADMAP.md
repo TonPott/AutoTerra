@@ -53,7 +53,9 @@ It does not redefine current requirements. The target behavior remains documente
 - Evaluate the 6-hour stabilization rule with the real water surface behavior.
 - Test the immediate pump cutoff at the `without liquid` level.
 - Test the TCS34725 Clear-channel light on/off detection in the actual room.
-- Test NTC readings with the chosen 8.2 kΩ reference resistor voltage divider.
+- Test NTC water temperature readings with the chosen 8.2 kΩ reference resistor voltage divider; the manual hardware test validates A0 wiring, ADC range, NTC_Thermistor conversion, and Celsius/Fahrenheit/Kelvin output.
+- Do not mark the NTC water temperature hardware test completed until real hardware results are documented.
+- If the NTC test confirms the wiring, production `WaterTempNtc` can use the documented 8.2 kΩ / B3950 / 10K / 25 °C parameters.
 - Evaluate analog reference strategy only if NTC readings show unacceptable noise or drift.
 - Confirm relay module wiring and mains safety outside firmware scope.
 
