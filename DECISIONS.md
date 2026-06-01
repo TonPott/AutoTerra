@@ -251,6 +251,20 @@ The terrarium should retain a simple, predictable light cycle even without RTC, 
 Consequences:
 This minimal timer fallback applies to light behavior only and does not replace other safety logic.
 
+## 2026-05-25 – Firmware keeps an editable RGBW model for lamp User Presets
+
+Status:
+Accepted
+
+Decision:
+Home Assistant edits and persists the firmware-side RGBW model for User Presets 1-4. This model is separate from the lamp-internal preset memory.
+
+Reason:
+The Arduino needs RGBW values for local fades, schedules, status, and recovery, but the lamp-internal User Presets can only be stored through the original remote-control workflow.
+
+Consequences:
+Changing a User Preset on the real lamp requires updating the matching RGBW model in Home Assistant as well. The firmware stores the RGBW model in EEPROM and uses it for fade and schedule calculations.
+
 ## 2026-05-16 – TCS34725 v1 uses global Clear-channel on/off validation only
 
 Status:

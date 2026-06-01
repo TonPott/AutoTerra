@@ -44,6 +44,12 @@ It does not redefine current requirements. The target behavior remains documente
 - Phase 6: fault handling, fallback behavior, reconnect republishing.
 - Phase 7: integration testing and dashboard/automation refinement.
 
+Open implementation tasks:
+
+- Implement User Preset RGBW editor entities.
+- Persist the User Preset RGBW table in the config blob.
+- Ensure schedule and fade logic resolve User Presets through the stored RGBW model.
+
 ## Hardware validation tasks
 
 - Manual hardware validation sketches and test documentation live under [`hardware-tests/`](hardware-tests/README.md).
@@ -94,6 +100,7 @@ It does not redefine current requirements. The target behavior remains documente
 - Validate state republishing after MQTT reconnect.
 - Validate that module availability and fault entities behave clearly in the dashboard.
 - Validate the pump sensor-failure warning near the pump control before allowing manual override workflows.
+- Validate the Home Assistant workflow for selecting, editing, and saving User Preset 1-4 RGBW values.
 - Defer final Lovelace dashboard and automation YAML until entity names and types are stable.
 
 ## Known technical risks
