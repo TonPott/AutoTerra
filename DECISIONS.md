@@ -120,10 +120,10 @@ Decision:
 The AT24C32 EEPROM stores persistent configuration and recovery data, but RAM is the active source of truth after boot.
 
 Reason:
-Constant EEPROM reads are unnecessary and would make runtime behavior more fragile and slower.
+Constant EEPROM reads are unnecessary and would make runtime behavior more fragile and slower. EEPROM reads do not cause wear, but repeated runtime reads add I2C traffic, expose the firmware to avoidable bus-failure paths, and blur the rule that RAM is the active source of truth after boot.
 
 Consequences:
-The firmware reads EEPROM at boot, copies valid data into RAM, updates RAM immediately on changes, and writes EEPROM only when persistent data changes.
+The firmware reads EEPROM at boot, copies valid data into RAM, and updates RAM immediately on changes. Normal persistent configuration changes mark the config dirty and are batched into an EEPROM write after 10 minutes without a manual save button. Runtime recovery data may use separate write timing when delayed persistence would reduce recovery correctness.
 
 ## 2026-05-16 – EEPROM validation uses magic, version, and length, but no CRC
 
@@ -209,19 +209,19 @@ Manual fan mode is an intentional user-controlled state and should not be unexpe
 Consequences:
 Faults must be visible in Home Assistant, but MANUAL fan mode remains manual during these errors.
 
-## 2026-05-16 – Pump cutoff is local and latched; sensor-failure override is not persistent
+## 2026-05-16 - Pump cutoff has a 20 s lockout; maintenance override is not persistent
 
 Status:
 Accepted
 
 Decision:
-Pump cutoff is enforced locally and latched. Home Assistant may manually re-enable the pump during water sensor failure, but that override is not persistent.
+Pump cutoff is enforced locally and remains active for at least 20 s after a critical water level. The maintenance config (MC) request is persistent only for the normal safe ON state, but Home Assistant may only restore it to actual relay output after a fresh valid noncritical water level check. After the lockout, Home Assistant may consciously re-enable or disable the pump for maintenance/diagnostics regardless of the measured water level, but that override is not persistent.
 
 Reason:
-Pump safety must not depend on network availability, and sensor-failure override should require conscious confirmation after every restart.
+Pump safety must not depend on network availability. The user should not have to re-enable the pump after every ordinary controller restart when water level is safe, but maintenance override should require conscious confirmation after every restart and after every cutoff lockout.
 
 Consequences:
-The firmware must not auto-restart the pump after cutoff and must clear sensor-failure override on Arduino restart.
+The firmware must not auto-restart the pump after cutoff, must reject pump maintenance enable commands during the 20 s lockout, and must clear maintenance override on Arduino restart. Because the pump area can refill after suction stops, an apparent recovered level after cutoff is not enough to restart the relay automatically.
 
 ## 2026-05-16 – Water level downward changes use 6-hour stabilization except without liquid
 
@@ -321,6 +321,220 @@ The original D5 assignment was based on a ChatGPT recommendation during early pi
 Consequences:
 The project pin map, hardware wiring documentation, and liquid sensor hardware test use A1 for the water level frequency input. Production `LiquidSensor` implementation must use A1 unless this decision is deliberately revisited.
 
+## 2026-06-20 – TCS34725 INT moves from D7 to A7
+
+Status:
+Accepted
+
+Decision:
+TCS34725 INT uses A7 with `INPUT_PULLUP` and a falling-edge interrupt. The ISR only sets a flag. Test 2 additionally keeps a diagnostic counter, but later tests and production do not. The main loop reads completed RGBC values directly, without the delay in `getRawData()`, and then clears the sensor interrupt.
+
+Reason:
+The official Arduino SAMD 1.8.14 Nano 33 IoT variant marks D7 as `EXTERNAL_INT_NONE`, so `attachInterrupt()` silently rejects it. In this core, `digitalPinToInterrupt(P)` is only the identity `(P)`; the real capability check uses `g_APinDescription[pin].ulExtInt`. A7 is otherwise unused by AutoTerra and maps to `EXTERNAL_INT_3`. This also matches the Adafruit TCS34725 interrupt example, which uses the active-LOW data-ready signal to avoid waiting another integration period after reading.
+
+Consequences:
+The TCS34725 INT wire moves from D7 to A7. D7 is released. Pin maps, hardware wiring, module responsibilities, and combined HA tests use A7. Every completed integration may be consumed locally while Home Assistant and Serial publication remain rate-limited.
+
+## 2026-06-20 – NTP uses an IANA timezone with automatic DST rules
+
+Status: Superseded by the Test 4 fixed-offset decision below
+
+Decision:
+
+Deployment credentials provide an NTP server and an IANA timezone name. NTP UTC
+is converted to local RTC time by firmware. Fixed UTC offsets and manual
+summer/winter flags are not credential fields.
+
+Reason:
+
+NTP does not provide local civil time. A fixed offset would make the 07:00 and
+15:00 DS3231 alarms wrong across daylight-saving transitions. Keeping the zone
+name in deployment configuration identifies the intended local clock while the
+transition rules remain testable firmware behavior.
+
+Consequences:
+
+The staged Test 4 implementation supports Europe/Vienna and applies CET/CEST at
+01:00 UTC on the last Sunday in March and October. Unsupported zone names fail
+explicitly instead of silently programming alarms with an incorrect offset.
+Production TimeSync may extend the zone implementation without changing the
+credential shape.
+
+## 2026-06-20 – Home Assistant receives derived TCS color diagnostics
+
+Status: Accepted
+
+Decision:
+
+TCS34725 RGBC channel values remain internal. Home Assistant receives normalized
+R/G/B channel shares, approximate CIE 1931 x/y, correlated color temperature,
+and lux. Raw RGBC entities are limited to the retained Test 2 diagnostic sketch.
+
+Reason:
+
+Raw channel counts depend on integration time, gain, sensor response, and light
+level, so they are awkward to compare in Home Assistant. Normalized shares and
+chromaticity are more useful for observing color composition while CCT and lux
+retain familiar lighting information.
+
+Consequences:
+
+The CIE coordinates are explicitly approximate because they use the same
+empirical RGB-to-XYZ correlation as the Adafruit helper rather than a
+device-specific calibration. Delta-E and Duv remain deferred until the measured
+chromaticity has been validated and a reference-light calibration workflow
+exists.
 ## Superseded decisions
 
-No superseded decisions are recorded yet.
+The D7 portion of the 2026-05-17 optional-signal decision is superseded by the 2026-06-20 A7 TCS34725 interrupt decision. D4 LED control and D8 DS3231 32kHz preparation remain unchanged.
+
+## 2026-06-21 – Test 4 uses fixed Central European summer time
+
+Status: Accepted
+
+Decision:
+
+The staged Test 4 credentials contain only the NTP server. The test converts
+NTP UTC to fixed UTC+02:00 before setting the DS3231 and its 07:00 / 15:00
+alarms. It does not evaluate summer/winter transitions.
+
+Reason:
+
+The reviewed Arduino timezone libraries either do not support the Nano 33 IoT
+with Arduino SAMD 1.8.14, require explicit transition rules, depend on an
+external timezone service, or do not provide a maintained offline IANA database
+for this board. Timezone accuracy is not central to validating the staged alarm
+and OTA flow.
+
+Consequences:
+
+Test 4 is one hour fast during Central European winter time. No timezone or
+offset is exposed as a credential. Production firmware still requires an
+automatic local-time solution; its data source and representation are deferred
+and must be selected before TimeSync implementation.
+
+## 2026-06-21 - RTC availability uses checked I2C reads
+
+Status: Accepted
+
+Decision:
+
+RTC availability is determined by successful, validated DS3231 register reads.
+`lostPower()` is used only to decide whether a reachable RTC contains valid time.
+The optional 32kHz output on D8 is not used as a heartbeat and no interrupt is
+attached to it in v1.
+
+Reason:
+
+A 32kHz signal can show oscillator activity but cannot prove that I2C
+communication works or that the returned date/time bytes are valid. Polling it
+would also add continuous edge-processing work without detecting the failure
+mode observed during live I2C disconnect tests.
+
+Consequences:
+
+A failed checked read marks RTC entities unavailable, prevents publishing a
+fabricated `00:00`, invalidates alarm state, and triggers later reinitialization,
+NTP synchronization, and alarm scheduling. D8 remains reserved for optional
+diagnostics.
+
+## 2026-06-28 - Lamp Power OFF and RGBW zero are separate states
+
+Status: Accepted
+
+Decision:
+
+The firmware tracks lamp power certainty separately from its internal RGBW
+model. Power OFF is not represented by RGBW `0,0,0,0`.
+
+Reason:
+
+Test 13 showed that the PT2413 ignores all tested commands except SUN while
+powered off. At RGBW `0,0,0,0`, it is visually dark but still accepts commands;
+a power toggle from that state sets all four channels to step 10. Treating both
+states as one would make scheduled fades and recovery send commands that the
+lamp can ignore or would reconstruct the wrong channel state.
+
+Consequences:
+
+LightRuntime must ensure power is on before sending ordinary preset or relative
+channel commands to a lamp known to be off. Fade calculations may use RGBW zero
+without marking the lamp powered off. Unknown power after restart is resolved by
+a directed action or TCS brightness-direction verification where possible.
+
+## 2026-07-04 - Signal-present UNKNOWN uses a bounded pump grace period
+
+Status: Accepted
+
+Decision:
+
+When the water sensor still produces a nonzero frequency but the current 2 s
+window matches no calibrated level, normal pump operation retains an existing
+noncritical confirmation for at most three measurement windows. `NO_LIQUID`
+and complete signal loss still stop normal pump operation immediately. Cutoff
+clears only after a valid noncritical measurement.
+
+Reason:
+
+A measurement window spanning a real Level 2 to Level 1 transition can fall
+between both tolerance bands. Treating that transient `UNKNOWN` as dry water
+feedback opened the relay, changed the local pump-compartment level, and could
+repeat the transition. A bounded grace avoids relay chatter without allowing an
+invalid nonzero signal to be trusted indefinitely.
+
+Consequences:
+
+Boot-time `UNKNOWN` never starts the pump because there is no prior confirmation
+to retain. Persistent unclassified frequency becomes a sensor fault after about
+6 s. The immediate no-liquid cutoff, 20 s lockout, and no-auto-restart rule are
+unchanged.
+
+## 2026-07-04 - Exact all-zero fades use a terminal power toggle
+
+Status: Accepted
+
+Decision:
+
+For a fade whose exact target is RGBW `0,0,0,0`, the final relative decrement is
+replaced by POWER while one channel remains at step 1. The controller records
+Power OFF and retains that one-step value as the latent RGBW model. A later
+nonzero fade toggles on and resumes after the normal 200 ms IR interval.
+
+Reason:
+
+At physical RGBW zero, POWER sets all channels to 10 instead of switching the
+lamp off. Hardware validation confirmed that toggling from a nonzero final step
+switches off and a later toggle restores the retained color value. TCS cannot
+reliably detect every low-level transition under ambient light.
+
+Consequences:
+
+The controller-owned power state drives fade sequencing. TCS remains an
+opportunistic Actual-state diagnostic and cannot block or abort these toggles.
+Expected state remains schedule-owned. A powered-on lamp already at exact RGBW
+zero cannot use this path without first establishing a nonzero anchor.
+
+## 2026-07-04 - Test 15 separates schedule validation from recovery
+
+Status: Accepted
+
+Decision:
+
+Test 15 validates persistent light modes, configurable stand-alone alarms,
+Home Assistant triggers, and manual override without adding User Preset editing
+or restart recovery. Static presets may fade, while dynamic presets are direct
+IR schedule actions. Test 15 immediately reconciles the active stand-alone
+interval on mode entry only to accelerate hardware validation.
+
+Reason:
+
+Mode and alarm behavior can be validated independently from EEPROM fade
+recovery. Dynamic lamp programs do not expose a reliable terminal RGBW state,
+so modeling them as local fades would create false state certainty.
+
+Consequences:
+
+Production mode entry leaves the current lamp state unchanged until the next
+stand-alone alarm. Test 16 remains responsible for persistent User Preset RGBW
+models, fade restart recovery, and time fallback. A schedule action is rejected
+without IR when the state required by that target is unknown.

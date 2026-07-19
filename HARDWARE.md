@@ -19,11 +19,39 @@ The Arduino performs local hardware control and safety logic. Home Assistant pro
 - A shared 5 V supply powers the fans and the Arduino Nano 33 IoT through VIN.
 - All grounds must be common: supply GND, Nano GND, fan grounds, sensor grounds, relay module ground, and transistor emitter ground.
 - Nano 33 IoT logic is 3.3 V.
+- The Nano 3V3 pin and all onboard 3.3 V devices share the MPM3610 regulator.
+  Its component rating is not an external-current allowance; onboard load and
+  transient reserve must be included in the power budget.
 - All signals connected directly to Nano pins must be 3.3 V compatible.
 - SDA and SCL require effective pull-ups to 3.3 V.
 - I2C pull-ups must not expose Nano pins to 5 V.
 - The fan PWM line may be pulled up to 5 V only because it is isolated from the Nano GPIO by the 2N3904 transistor collector node.
 - Fan tach pull-ups must go to 3.3 V.
+
+### 3.3 V test power budget
+
+The MPM3610 regulator is rated for up to 1.2 A, but that rating is shared by the
+entire 3.3 V rail and is not a guaranteed external allowance at the Nano 3V3
+pin. The onboard NINA radio creates the dominant transient load.
+
+For the combined hardware tests, use this conservative planning budget:
+
+| Load | Conservative allowance |
+|---|---:|
+| Nano onboard logic and radio, including WiFi peaks | 400 mA |
+| DS3231 and AT24C32 | 5 mA |
+| SHT45 | 1 mA |
+| TCS34725 sensor with module LED off | 5 mA |
+| NTC divider and signal pull-ups | 5 mA |
+| CQRobot water-level sensor pending measured current | 50 mA reserve |
+| IR LED through 120 ohm and 2N3904 | 16 mA peak during IR marks |
+| Planning total | approximately 482 mA |
+
+This is a design allowance, not a measured result. Before production, measure
+the external 3V3 load and verify that the 3.3 V rail remains stable during WiFi
+transmission and IR sending. If the water-level module or future 3.3 V loads
+make the rail approach the regulator or thermal limits, use a separate regulated
+3.3 V supply with common ground.
 
 ## Complete pin map
 
@@ -32,7 +60,7 @@ D2   DS3231 INT/SQW                 INPUT_PULLUP
 D3   IR LED driver                  OUTPUT / handled by IRremote
 D4   TCS34725 LED control           OUTPUT, default LOW = LED off, HIGH = LED on
 D6   shared fan PWM driver          OUTPUT, inverted through 2N3904
-D7   TCS34725 INT                   INPUT_PULLUP, open-drain, optional / prepared
+A7   TCS34725 INT                   INPUT_PULLUP, open-drain, interrupt-capable
 D8   DS3231 32kHz output            INPUT_PULLUP, optional / prepared
 D9   fan 1 tach                     INPUT, external 10 kΩ pull-up to 3.3 V
 D10  fan 2 tach                     INPUT, external 10 kΩ pull-up to 3.3 V
@@ -45,7 +73,11 @@ A5   I2C SCL                        DS3231 / AT24C32 / SHT45 / TCS34725
 
 ## I2C bus
 
-The I2C bus is on A4/A5.
+The I2C bus is on A4/A5. It is not a hot-plug bus: disconnect power before
+changing module wiring. Live disconnects are fault-injection tests only and may
+interrupt a transaction or hold SDA/SCL LOW. Firmware bus recovery and a
+watchdog limit the resulting outage but do not make hot-plugging safe or
+supported.
 
 Devices on the bus:
 
@@ -89,12 +121,12 @@ The bus must remain 3.3 V safe for the Nano 33 IoT.
 |---|---|---|---|
 | DS3231 + AT24C32 | 3.3 V safe module supply | A4 SDA, A5 SCL, D2 INT/SQW, D8 32kHz optional | RTC alarms use D2. AT24C32 shares I2C. D8 is prepared only. |
 | SHT45 | 3.3 V safe module supply | A4 SDA, A5 SCL | Air temperature and humidity. Tested hardware confirmed address `0x44`; firmware may hardcode it later. |
-| TCS34725 AngelTCS34725US / TCS34725FN | 3.3 V safe module supply | A4 SDA, A5 SCL, D4 LED, D7 INT optional | D4 LOW = LED off, HIGH = LED on. INT is open-drain and uses INPUT_PULLUP. |
+| TCS34725 AngelTCS34725US / TCS34725FN | 3.3 V safe module supply | A4 SDA, A5 SCL, D4 LED, A7 INT | D4 LOW = LED off, HIGH = LED on. INT is active-LOW/open-drain; A7 uses INPUT_PULLUP and supports `attachInterrupt()`. |
 | B3950 10K NTC | 3.3 V divider supply | A0 | 3.3 V -> 8.2 kΩ reference resistor -> A0 -> B3950 NTC -> GND. |
 | CQRobot multi-point liquid level sensor | Sensor supply per module requirements, output must be 3.3 V safe | A1 | Frequency-output sensor, not I2C. A1 uses INPUT_PULLUP and supports the required interrupt. |
 | Two Noctua NF-A4x20 5V PWM fans | +5 V fan supply | D6 PWM driver, D9 fan 1 tach, D10 fan 2 tach | Shared 2N3904 PWM driver, separate tach inputs. |
 | Pump relay module | Relay module supply per module requirements | D11 | D11 commands relay input. Safe default is pump off. |
-| IR LED driver | Driver supply per circuit requirements | D3 | Driven by IRremote. Detailed driver circuit may be documented later. |
+| IR LED driver | Nano 3V3 rail | D3 through separate 2N3904 driver | 940 nm LED, 120 ohm series resistor, 2.2 kohm base resistor, optional 10 kohm base pulldown. |
 
 ## Fan wiring
 
@@ -134,9 +166,12 @@ Tach wiring:
 - D11 is configured as OUTPUT.
 - The safe default is pump off.
 - Pump cutoff is local and latched.
+- The pump sits in a filtered compartment; suction can lower the local level while running, and the local level may rise again after cutoff as water equalizes.
 - Firmware only commands the relay module.
 - Mains wiring, isolation, enclosure, strain relief, and safety are hardware responsibilities.
 - Do not assume a GPIO can drive a relay coil directly; the relay module must provide suitable driver circuitry.
+- The pump is a motor/inductive mains load; the relay or relay module must have a suitable rating for the actual 230 VAC pump load, not only for resistive loads.
+- Relay contact protection and EMI suppression, such as a mains-rated RC snubber or equivalent hardware selected for the pump and relay, may be required to prevent Arduino resets during switching.
 
 ## Light sensor wiring
 
@@ -147,10 +182,10 @@ The AngelTCS34725US / TCS34725FN module uses I2C plus LED and INT pins:
 - LED control connects to D4,
 - D4 HIGH = LED on,
 - D4 LOW = LED off,
-- INT connects to D7,
-- INT is open-drain,
-- D7 uses INPUT_PULLUP,
-- INT is optional/prepared and not required for v1 logic.
+- INT connects to A7,
+- INT is active LOW and open-drain,
+- A7 uses `INPUT_PULLUP` with a falling-edge interrupt,
+- D7 is not used for TCS INT because the official Nano 33 IoT SAMD variant marks D7 as `EXTERNAL_INT_NONE`.
 
 ## RTC and EEPROM wiring
 
@@ -181,9 +216,39 @@ The 8.2 kΩ resistor is the upper reference leg, and the NTC is the lower leg to
 
 ## IR output wiring
 
-- IR LED driver is assigned to D3.
-- D3 is handled by IRremote.
-- The detailed IR LED driver circuit may be documented later if needed.
+The 940 nm IR LED is rated for 20 mA with a forward voltage of 1.2-1.5 V.
+Nano 33 IoT GPIO is limited to 7 mA per pin, so the LED must not be driven
+directly from D3.
+
+Use a separate 2N3904 NPN low-side driver:
+
+    Nano 3V3
+      -> 120 ohm, 0.25 W series resistor
+      -> IR LED anode (normally long lead)
+    IR LED cathode (normally short lead / flat package side)
+      -> 2N3904 collector
+    2N3904 emitter
+      -> common GND
+    D3
+      -> 2.2 kohm base resistor
+      -> 2N3904 base
+    optional 10 kohm pulldown
+      -> 2N3904 base to common GND
+
+- D3 remains the IRremote send pin.
+- The transistor stage is logically active HIGH: D3 HIGH turns the LED on, so
+  IRremote uses its normal output polarity.
+- The 120 ohm resistor limits LED current to approximately 13-16 mA across the
+  stated forward-voltage range, assuming about 0.2 V transistor saturation.
+- The IR LED current comes from the shared Nano 3V3 rail, not from D3. D3
+  supplies only approximately 1.2 mA of transistor base current through 2.2
+  kohm.
+- The IR load is present only during short modulated frames. Do not increase its
+  current without checking the total 3.3 V rail under WiFi transmit load.
+- This requires a separate transistor from the D6 fan PWM driver.
+- Verify the actual transistor lead order from its datasheet; TO-92 pinouts can
+  differ by manufacturer.
+- No flyback diode is required for an LED load.
 - Do not move D3 unless explicitly decided.
 
 ## Signal-level rules
@@ -216,6 +281,7 @@ Relevant hardware checks are tracked in `ROADMAP.md`. The most important hardwar
 - required water level sensor mounting height in the real tank,
 - real levels for pump warning and stop,
 - TCS34725 Clear-channel behavior in the actual room,
+
 - DS3231 32kHz behavior if ever used,
 - I2C bus voltage safety,
 - relay wiring and mains safety.

@@ -86,10 +86,11 @@ function Assert-ArduinoToolchainPrepared {
         @{ Name = "Sensirion Core"; Version = "0.7.3" },
         @{ Name = "Sensirion I2C SHT4x"; Version = "1.1.2" },
         @{ Name = "RTClib"; Version = "2.1.4" },
-        @{ Name = "WiFiNINA"; Version = "2.0.1" },
+        @{ Name = "WiFiNINA"; Version = "2.1.1" },
+        @{ Name = "ArduinoOTA"; Version = "1.1.1" },
         @{ Name = "home-assistant-integration"; Version = "2.1.0" },
         @{ Name = "JC_EEPROM"; Version = "1.0.10" },
-        @{ Name = "Streaming"; Version = "6.2.4" },
+        @{ Name = "Streaming"; Version = "6.3.0" },
         @{ Name = "NTC_Thermistor"; Version = "1.1.4" },
         @{ Name = "Adafruit TCS34725"; Version = "1.4.4" },
         @{ Name = "IRremote"; Version = "4.7.1" }

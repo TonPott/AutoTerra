@@ -3,6 +3,7 @@
 .build/
 .local/
 build/
+Credentials.h
 *.bin
 *.elf
 *.hex

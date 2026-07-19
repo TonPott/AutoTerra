@@ -57,6 +57,11 @@ Primary time sources:
 
 The RTC shall be synchronized from NTP once per day. Home Assistant shall also expose a button to manually trigger synchronization.
 
+NTP timestamps are UTC. Production firmware shall convert UTC to local civil
+time and handle summer/winter transitions automatically. The production source
+and representation of timezone rules remain open; the staged RTC alarm test
+uses fixed UTC+02:00 and requires only the NTP server credential.
+
 Four times per day, the firmware shall store in RAM:
 
 - a valid wall-clock timestamp from RTC or NTP,
@@ -121,6 +126,11 @@ If HA connection is lost, the next trigger starts from the current physical ligh
 
 The DS3231 alarms are used for stand-alone mode only.
 
+Changing into STANDALONE does not immediately command the lamp. The current
+physical/manual state remains in effect until the next configured DS3231 alarm
+trigger. Hardware Test 15 may reconcile immediately on mode entry solely to
+make both schedule intervals practical to validate.
+
 #### HA_SCHEDULE
 
 Home Assistant sends scheduled light changes to the Arduino.
@@ -149,7 +159,11 @@ Rules:
 - a manual command interrupts any running fade,
 - the manual light state remains until the next scheduled trigger,
 - if the light is manually switched off, the next scheduled trigger must be able to switch it on again,
-- manual commands are not persistent.
+- manual commands are not persistent,
+- the expected light power state records the most recent schedule-driven power
+  intention and is not rewritten by manual IR commands,
+- manual TCS verification may update actual light power state independently of
+  the schedule-owned expected state.
 
 ### 3.4 Preset model
 
@@ -166,7 +180,8 @@ The firmware shall support:
 
 - all factory presets,
 - User Presets 1–4,
-- dark/off,
+- dark RGBW `0,0,0,0`,
+- Power OFF as a separate state,
 - direct remote-control commands.
 
 Some factory presets may be dynamic in the real lamp. For local fade calculation they shall be modeled as static RGBW values.
@@ -191,11 +206,35 @@ Home Assistant shall provide a User Preset RGBW editor for this firmware-side mo
 
 Changing values in the Home Assistant editor shall not automatically change the lamp-internal User Preset memory. If the user changes a User Preset on the physical lamp through the original remote workflow, the matching firmware-side RGBW values must also be updated in the Home Assistant editor.
 
+### 3.5 Physical power and RGBW behavior
+
+The lamp's Power OFF state is not equivalent to RGBW `0,0,0,0`:
+
+- while Power is OFF, the lamp ignores all validated commands except the SUN
+  program,
+- at RGBW `0,0,0,0`, the lamp is dark but still accepts commands,
+- a power toggle from RGBW `0,0,0,0` changes all channels to step 10,
+- relative channel commands clamp at 0 and 10 without wrapping,
+- START/PAUSE pauses a dynamic factory program and resumes it from its current
+  position.
+
+Firmware shall therefore track power certainty separately from the RGBW model.
+Scheduled fades and direct RGBW changes shall first ensure that the lamp is
+powered on when its known state is OFF. An unknown state shall be resolved by a
+directed action or TCS brightness-direction verification where possible.
+
+For an exact fade target of RGBW `0,0,0,0`, local fade control shall replace the
+last relative decrement with POWER while one channel remains at step 1. The
+powered-off lamp retains this latent RGBW anchor. A later fade from a known OFF
+state toggles on and resumes from that anchor after the normal IR command
+interval. TCS may update verified actual state but does not gate this controlled
+transition because low light and ambient conditions can hide the change.
+
 ## 4. Light verification sensor
 
 A TCS34725 light/color sensor is used to verify whether the lamp is broadly on or off.
 
-The AngelTCS34725US / TCS34725FN module is connected through I2C and power, and also uses prepared optional signal pins:
+The AngelTCS34725US / TCS34725FN module is connected through I2C and power, and also uses dedicated LED and interrupt signal pins:
 
 - TCS34725 LED control is wired to Arduino D4,
 - D4 shall be configured as `OUTPUT`,
@@ -203,20 +242,28 @@ The AngelTCS34725US / TCS34725FN module is connected through I2C and power, and 
 - D4 HIGH means sensor LED on,
 - the default firmware state shall keep the sensor LED off unless a measurement mode explicitly enables it,
 - normal light on/off verification shall use a defined LED state, initially LED off,
-- TCS34725 INT is wired to Arduino D7 and prepared for optional future use,
-- the TCS34725 INT output is open-drain,
-- D7 shall be configured as `INPUT_PULLUP`,
-- TCS34725 INT is not required for v1 logic; v1 uses periodic and event-triggered measurements.
+- TCS34725 INT is wired to Arduino A7,
+- the TCS34725 INT output is active LOW and open-drain,
+- A7 shall be configured as `INPUT_PULLUP` with a falling-edge interrupt,
+- the interrupt handler shall only set a flag; I2C reads and calculations remain in the main loop,
+- completed RGBC integrations shall be read without the blocking delay in `getRawData()`, using the direct-register approach from the Adafruit interrupt example.
 
 First firmware version:
 
 - no full color validation,
-- use the **Clear raw value** as the first on/off indicator,
+- keep RGBC channel values internal rather than publishing raw channels to Home Assistant,
+- publish normalized R/G/B channel shares, approximate CIE 1931 x/y, CCT, and lux as diagnostics,
+- use the **Clear raw value** internally as the first on/off indicator,
 - global calibration only,
 - two reference values:
   - light off reference,
   - minimum on reference,
 - allowed deviation: 5%.
+
+In the validated Test 13 setup, green, blue, and white changes were detectable
+at step 1, while red required step 2. Minimum-on calibration and production
+verification shall not assume that every color channel is detectable at its
+first step.
 
 Measurement shall happen:
 
@@ -520,17 +567,38 @@ The pump is controlled locally for safety.
 Rules:
 
 - critical water level immediately shuts off pump,
-- pump cutoff is latched,
+- complete water-level signal loss immediately stops normal pump operation,
+- an unclassified nonzero frequency retains an already confirmed noncritical
+  state for at most three measurement windows; persistent invalid frequency then
+  stops normal pump operation as a sensor fault,
+- pump cutoff remains active for at least 20 s after a critical water level,
 - no automatic restart after cutoff,
-- manual release is required,
-- when water level sensor is unavailable, pump is turned off,
-- Home Assistant may manually re-enable the pump despite sensor unavailability,
-- this sensor-failure override is **not persistent**,
-- after every Arduino restart, the user must confirm pump enable again while the sensor remains unavailable.
+- the maintenance config (MC) request is persistent only for the normal safe ON state,
+- after restart, a persisted pump maintenance config request may turn the pump on only after a fresh valid noncritical water level check,
+- during the 20 s cutoff lockout, Home Assistant pump maintenance enable commands are rejected,
+- after the lockout, cutoff clears only after a valid noncritical measurement
+  and may remain ON while `NO_LIQUID`, `UNKNOWN`, or signal loss is measured,
+- after the lockout, Home Assistant may consciously re-enable or disable the pump for maintenance/diagnostics regardless of the measured water level,
+- this maintenance/sensor-failure override is **not persistent**,
+- after every Arduino restart, the user must confirm the override again if it is still needed.
 
-Home Assistant shall show a visible warning next to the pump switch when the water level sensor is unavailable.
+The pump sits in its own filtered area. Pump suction can lower the local water
+level near the sensor while the surrounding terrarium water is still higher. If a
+cutoff stops the pump, the local level can rise again as the areas equalize. This
+shall not auto-restart the pump automatically. After the 20 s lockout, any manual
+restart is an explicit maintenance/diagnostic action.
+
+Home Assistant shall show the pump switch as a conspicuous maintenance/diagnostic
+control in a separate maintenance tab and shall show a visible warning next to the
+pump switch when the water level sensor is unavailable.
 
 Mains voltage safety must be documented separately. The firmware can command the relay, but safe wiring, isolation, enclosure, and strain relief are hardware requirements.
+
+The pump is a motor/inductive mains load. Relay selection must include a suitable
+rating for the actual 230 VAC pump load, not only a resistive-load rating. Contact
+protection and EMI suppression, for example a mains-rated RC snubber or equivalent
+suppression selected by the hardware builder, may be required so relay switching
+does not reset or disturb the Arduino.
 
 ## 10. RTC and EEPROM
 
@@ -572,7 +640,15 @@ At runtime:
 
 - use RAM values,
 - update RAM immediately on HA changes,
+- mark persistent configuration dirty immediately on HA changes,
+- write dirty configuration to EEPROM after it has remained dirty for 10 minutes,
+- do not require or expose a manual save button for normal persistent configuration,
 - write EEPROM only when configuration or recovery data changes.
+
+The 10 minute dirty-write delay applies to normal configuration batching so that
+multiple related Home Assistant edits collapse into one EEPROM write. Runtime
+recovery data may use separate write timing when the recovery value would be lost
+or become misleading if delayed.
 
 If EEPROM becomes unavailable during operation:
 
@@ -625,6 +701,7 @@ Store:
 - temperature warning thresholds,
 - water level calibration,
 - pump cutoff threshold / level,
+- maintenance config (MC) request,
 - light sensor calibration values,
 - firmware-side RGBW table for User Presets 1-4.
 
@@ -648,7 +725,7 @@ Do not persist:
 - regular sensor measurements,
 - debug flag,
 - one-off manual light commands,
-- pump sensor-failure override,
+- pump maintenance/sensor-failure override,
 - transient runtime states not needed for recovery.
 
 ## 12. Faults, warnings, diagnostics, and availability
@@ -739,7 +816,7 @@ D2   DS3231 INT/SQW                 INPUT_PULLUP
 D3   IR LED driver                  OUTPUT / handled by IRremote
 D4   TCS34725 LED control           OUTPUT, default LOW = LED off, HIGH = LED on
 D6   shared fan PWM driver          OUTPUT, inverted through 2N3904
-D7   TCS34725 INT                   INPUT_PULLUP, open-drain, optional / prepared
+A7   TCS34725 INT                   INPUT_PULLUP, open-drain, interrupt-capable
 D8   DS3231 32kHz output            INPUT_PULLUP, optional / prepared
 D9   fan 1 tach                     INPUT, external 10 kΩ pull-up to 3.3 V
 D10  fan 2 tach                     INPUT, external 10 kΩ pull-up to 3.3 V

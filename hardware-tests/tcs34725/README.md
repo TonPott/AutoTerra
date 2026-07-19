@@ -5,7 +5,7 @@
 - Verify TCS34725 / AngelTCS34725US communication.
 - Read Clear raw value.
 - Test LED control on D4.
-- Prepare optional INT behavior on D7.
+- Validate active-LOW data-ready interrupt behavior on A7.
 
 ## Hardware under test
 
@@ -23,7 +23,7 @@
 
 - A4/A5 = I2C
 - D4 = LED control, LOW off, HIGH on
-- D7 = INT, open-drain, `INPUT_PULLUP`
+- A7 = INT, open-drain, `INPUT_PULLUP`
 
 ## Planned sketch behavior
 
@@ -32,7 +32,10 @@
 - Optionally print RGB, lux, and color temperature.
 - Toggle LED using D4.
 - Observe the difference between LED off/on if useful.
-- Read D7 state without depending on INT for v1.
+- Attach a falling-edge interrupt on A7.
+- Keep the ISR limited to a flag.
+- Read RGBC registers with `getRawData_noDelay()` only after the interrupt flag is set.
+- Clear the TCS interrupt after each completed read.
 
 ## Expected result
 
@@ -47,4 +50,10 @@
 
 ## Result notes
 
-TODO: Add measured results after hardware test.
+Partial result from the combined HA water/TCS test:
+
+- The initially observed always-on LED state was not reproducible.
+- With the module LED/control pin connected to D4 and D4 commanded LOW, the LED
+  remains off as intended.
+- A7 is now integrated as an active-LOW data-ready interrupt in the combined
+  test and awaits real-hardware validation.

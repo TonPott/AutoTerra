@@ -21,8 +21,25 @@
 
 ## Wiring summary
 
-- IR LED driver input -> D3
-- D3 handled by IRremote
+Use a separate 2N3904 NPN low-side driver. Do not connect the 20 mA IR LED
+directly to D3.
+
+    Nano 3V3
+      -> 120 ohm series resistor
+      -> IR LED anode
+    IR LED cathode
+      -> 2N3904 collector
+    2N3904 emitter
+      -> common GND
+    D3
+      -> 2.2 kohm resistor
+      -> 2N3904 base
+    optional 10 kohm resistor
+      -> base to common GND
+
+The LED is 940 nm, rated for 20 mA, with 1.2-1.5 V forward voltage. The driver
+uses normal active-HIGH IRremote polarity. Verify LED polarity and the specific
+2N3904 lead order before applying power.
 
 ## Planned sketch behavior
 
@@ -41,6 +58,8 @@
 
 - Avoid rapid repeated commands that could stress the lamp controller.
 - Confirm the IR LED driver circuit is wired correctly before uploading.
+- Do not exceed the LED's 20 mA rating without a separate pulsed-current rating
+  from its datasheet.
 
 ## Result notes
 

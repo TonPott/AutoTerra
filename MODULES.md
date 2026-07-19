@@ -134,6 +134,9 @@ The DS3231 32kHz input on D8 is optional and prepared only. `RtcClock` shall not
 Responsibilities:
 
 - synchronize RTC from NTP once per day,
+- convert NTP UTC to local civil time,
+- apply summer/winter time rules automatically using the production timezone
+  approach selected before firmware implementation,
 - handle manual sync request from Home Assistant,
 - keep RAM time snapshots four times per day,
 - provide fallback time from last timestamp plus uptime,
@@ -155,7 +158,9 @@ Responsibilities:
 - validate minimal headers,
 - copy EEPROM data into RAM config/runtime,
 - store the firmware-side RGBW table for User Presets 1-4 in the config blob,
-- write EEPROM on changes,
+- mark persistent configuration dirty on Home Assistant changes,
+- batch dirty config writes to EEPROM after a 10 minute delay,
+- do not require a manual save button for normal persistent configuration,
 - avoid constant EEPROM reads during runtime.
 
 Persistent storage model:
@@ -242,9 +247,12 @@ Responsibilities:
 
 - compute local fade between RGBW states,
 - use RGBW levels 0..10,
+- treat RGBW `0,0,0,0` as dark, not as proof of Power OFF,
 - accept already resolved RGBW targets, including User Presets resolved through the stored RGBW table,
 - support resume from elapsed time,
 - report fade progress and completion,
+- replace the final decrement of an exact all-zero target with a controlled
+  POWER command and retain the latent RGBW anchor,
 - request IR commands through `IRControl`.
 
 Fade does not decide why a fade starts. That belongs to LightRuntime or Schedule handling.
@@ -258,6 +266,14 @@ Responsibilities:
 - handle stand-alone triggers,
 - handle HA schedule triggers,
 - resolve target presets into RGBW values,
+- track lamp power certainty separately from the RGBW state model,
+- resume a fade from controller-known OFF by toggling on and waiting only the
+  normal IR command interval; TCS verification is diagnostic rather than a gate,
+- ensure the lamp is powered on before sending commands that it ignores while
+  Power is OFF,
+- leave the current lamp state unchanged when production changes into
+  STANDALONE; the next configured alarm takes control,
+- preserve dynamic-program pause/resume semantics for manual START/PAUSE,
 - use the persistent firmware-side RGBW table for User Presets 1-4,
 - handle Home Assistant User Preset RGBW editor saves by updating RAM and requesting persistent storage,
 - store fade recovery data,
@@ -268,7 +284,9 @@ Manual command behavior:
 
 - interrupts active fade,
 - lasts until next scheduled trigger,
-- is not persistent.
+- is not persistent,
+- may update TCS-verified actual power state but does not overwrite the
+  schedule-owned expected power state.
 
 HA schedule behavior:
 
@@ -283,9 +301,15 @@ Responsibilities:
 - own TCS34725 LED control on D4,
 - initialize D4 as `OUTPUT` and set it LOW by default so the module LED is off,
 - optionally use the LED later during controlled measurement modes,
-- prepare D7 as optional INT input using `INPUT_PULLUP` because the INT output is open-drain,
-- read Clear raw value,
-- optionally read RGB, lux, and color temperature,
+- own TCS34725 INT on A7 using `INPUT_PULLUP` and a falling-edge interrupt because the INT output is active LOW and open-drain,
+- keep the ISR limited to setting a flag; the Test 2 counter is not part of production behavior,
+- read completed RGBC data in `update()` without calling the blocking `getRawData()`,
+- clear the sensor interrupt after the direct register read,
+- retain RGBC values internally for calculations and calibration,
+- calculate normalized R/G/B channel shares,
+- calculate approximate CIE 1931 x/y using the documented empirical RGB-to-XYZ correlation,
+- calculate lux and correlated color temperature,
+- expose derived diagnostics rather than raw RGBC channels to Home Assistant,
 - perform on/off verification,
 - provide current clear value for calibration,
 - detect sensor availability.
@@ -303,7 +327,7 @@ Events to measure:
 - target preset reached,
 - light mode change.
 
-v1 does not depend on the TCS34725 INT pin; periodic and event-triggered measurements are sufficient.
+v1 uses the TCS34725 A7 data-ready interrupt to avoid blocking integration-time delays while retaining periodic and event-triggered publication behavior.
 
 ## 16. `Sht45Sensor.*`
 
@@ -385,7 +409,7 @@ Persistent values:
 - fan mode,
 - manual percent,
 - fan curves,
-- minimum PWM.
+- minimum PWM,
 
 Important:
 
@@ -408,15 +432,26 @@ Responsibilities:
 - enforce critical water level cutoff,
 - latch pump cutoff,
 - handle sensor failure pump-off rule,
+- retain an existing noncritical confirmation briefly across signal-present
+  unclassified transition windows,
+- clear cutoff only after a valid noncritical measurement,
 - allow manual HA release,
-- ensure sensor-failure release is not persistent,
+- restore persistent maintenance config (MC) requests only after a fresh valid noncritical water level check,
+- enforce a 20 s cutoff lockout before manual re-enable is accepted,
+- ensure maintenance/sensor-failure override is not persistent,
 - expose pump actual/commanded/cutoff states.
 
 Rules:
 
 - without-liquid level triggers immediate cutoff,
-- pump does not auto-restart,
-- after restart, sensor-failure override must be confirmed again if sensor still fails.
+- pump does not auto-restart after cutoff,
+- maintenance config (MC) request is persistent,
+- maintenance/sensor-failure override is not persistent,
+- after restart, the override must be confirmed again if still needed.
+
+Persistent value:
+
+- maintenance config (MC) request.
 
 ## 21. `WiFiManager.*`
 

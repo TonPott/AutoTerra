@@ -77,7 +77,7 @@ Main external modules:
 - Home Assistant is the configuration, dashboard, and automation layer.
 - The controller must remain locally safe when WiFi, MQTT, or Home Assistant is unavailable.
 - Persistent data is read from EEPROM at boot and copied into RAM. During runtime, RAM is the active source of truth.
-- EEPROM is written only when configuration or runtime recovery data changes.
+- Normal configuration changes update RAM immediately, mark EEPROM config dirty, and are written after a 10 minute batching delay. Runtime recovery data may use separate timing.
 - No custom MQTT payload model is planned for v1. Use ArduinoHA entities.
 - Text-like status messages are allowed through a sensor entity because a separate test confirmed this works with the chosen Home Assistant setup.
 

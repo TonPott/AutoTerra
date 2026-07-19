@@ -44,6 +44,7 @@ terrarium_pump_cutoff_active
 | `air_humidity` | Sensor number | % | Arduino → HA | SHT45 |
 | `sht45_available` | Binary sensor | - | Arduino → HA | Availability/fault helper |
 | `sht45_fault` | Binary sensor | - | Arduino → HA | true on communication/sensor fault |
+| `sht45_status` | Sensor text-like | - | Arduino → HA | Diagnostic initialization/measurement status used by staged integration test |
 
 ### 2.2 Water temperature
 
@@ -53,6 +54,7 @@ terrarium_pump_cutoff_active
 | `water_temperature_f` | Sensor number | °F | Arduino → HA | NTC |
 | `water_temperature_k` | Sensor number | K | Arduino → HA | NTC |
 | `water_temp_fault` | Binary sensor | - | Arduino → HA | ADC/thermistor fault |
+| `water_temp_status` | Sensor text-like | - | Arduino → HA | Diagnostic ADC/conversion status used by staged integration test |
 
 ### 2.3 Water level
 
@@ -68,7 +70,6 @@ Optional diagnostics during setup, calibration, or troubleshooting:
 | Entity | Type | Unit | Direction | Notes |
 |---|---|---:|---|---|
 | `water_level_raw_level` | Sensor number | - | Arduino → HA | Optional internal level diagnostic |
-| `water_level_frequency` | Sensor number | Hz | Arduino → HA | Optional raw frequency diagnostic |
 
 The normal user-facing Home Assistant value is `water_level_mm`. The optional diagnostic values are not required for the regular dashboard unless setup, calibration, or troubleshooting requires them.
 
@@ -92,7 +93,15 @@ Use one shared fan entity plus separate sensors.
 
 | Entity | Type | Unit | Direction | Notes |
 |---|---|---:|---|---|
-| `light_clear_raw` | Sensor number | - | Arduino → HA | TCS34725 clear value |
+| `light_red_percent` | Sensor number | % | Arduino → HA | normalized TCS red share |
+| `light_green_percent` | Sensor number | % | Arduino → HA | normalized TCS green share |
+| `light_blue_percent` | Sensor number | % | Arduino → HA | normalized TCS blue share |
+| `light_chromaticity_x` | Sensor number | - | Arduino → HA | approximate CIE 1931 x |
+| `light_chromaticity_y` | Sensor number | - | Arduino → HA | approximate CIE 1931 y |
+| `light_color_temperature` | Sensor number | K | Arduino → HA | approximate correlated color temperature |
+| `light_lux` | Sensor number | lx | Arduino → HA | calculated illuminance |
+| `light_expected_state` | Sensor text-like | - | Arduino → HA | UNKNOWN / ON / OFF from the most recent schedule-driven power action; manual IR does not change it |
+| `light_actual_state` | Sensor text-like | - | Arduino → HA | UNKNOWN / ON / OFF after directional TCS brightness verification; distinct from RGBW zero |
 | `light_mismatch_warning` | Binary sensor | - | Arduino → HA | expected/actual mismatch |
 | `light_sensor_fault` | Binary sensor | - | Arduino → HA | TCS unavailable |
 | `calibrate_light_off` | Button | - | HA → Arduino | store current Clear as off |
@@ -117,9 +126,24 @@ Use one shared fan entity plus separate sensors.
 |---|---|---|---|
 | `light_mode` | Select | HA ↔ Arduino | MANUAL / STANDALONE / HA_SCHEDULE |
 | `current_light_preset` | Sensor or Select | Arduino → HA / HA ↔ Arduino | design later |
+| `light_rgbw_model` | Sensor text-like | Arduino → HA | current internal R,G,B,W steps or UNKNOWN |
 | `fade_active` | Binary sensor | Arduino → HA | runtime |
 | `fade_progress` | Sensor number | Arduino → HA | optional |
-| `manual_ir_command` | Button group / commands | HA → Arduino | map to command table |
+| `fade_status` | Sensor text-like | Arduino → HA | running, complete, cancelled, or model rejection reason |
+| `light_schedule_status` | Sensor text-like | Arduino → HA | accepted or rejected mode/schedule action |
+| `light_manual_override` | Binary sensor | Arduino → HA | manual action remains active until an accepted schedule trigger |
+| `manual_ir_command` | Select | HA → Arduino | selects one named command; selection alone does not transmit |
+| `manual_ir_send` | Button | HA → Arduino | queues the selected command |
+| `ir_last_command` | Sensor text-like | Arduino → HA | last command actually transmitted |
+| `ir_send_status` | Sensor text-like | Arduino → HA | queue/send result |
+| `ir_queue_depth` | Sensor number | Arduino → HA | queued command count |
+| `ir_queue_overflow_count` | Sensor number | Arduino → HA | rejected full-queue requests |
+
+The manual command select may use short labels when required by ArduinoHA
+limits; the command table and last-command sensor retain unambiguous full names.
+A test-only queue-sequence button is not part of the production entity model.
+The Test 14 raw RGBW target numbers and Start/Cancel buttons are also test-only;
+production fades are requested through resolved presets and schedule actions.
 
 ### Stand-alone schedule
 
@@ -142,6 +166,10 @@ HA sends:
 | `ha_schedule_target_preset` | Select | HA → Arduino | target |
 | `ha_schedule_fade_duration` | Number | HA → Arduino | duration |
 | `ha_schedule_trigger_timestamp` | Number or command field | HA → Arduino | timestamp |
+
+Hardware Test 15 uses a test-only `ha_schedule_trigger_now` button that captures
+the current RTC time after target and duration are prepared. It does not replace
+the production timestamp interface.
 
 When a stand-alone or HA schedule target is a User Preset, the firmware resolves that target through the stored firmware-side RGBW table for User Presets 1-4.
 
@@ -223,7 +251,7 @@ Recommended minimal model:
 
 | Entity | Type | Direction | Notes |
 |---|---|---|---|
-| `pump_enable` | Switch | HA ↔ Arduino | user request / manual release |
+| `pump_enable` | Switch | HA ↔ Arduino | conspicuous maintenance/diagnostic control; persistent normal request only when water level is safe |
 | `pump_cutoff_active` | Binary sensor | Arduino → HA | safety cutoff latched |
 | `pump_actual_state` | Binary sensor | Arduino → HA | relay commanded state |
 | `water_sensor_unavailable_warning` | Binary sensor | Arduino → HA | show next to pump switch |
@@ -232,8 +260,9 @@ If the water level sensor is unavailable:
 
 - pump is turned off,
 - HA may re-enable through `pump_enable`,
-- this override is not persistent,
-- after Arduino restart it must be confirmed again.
+- this maintenance/sensor-failure override is not persistent,
+- during the 20 s cutoff lockout, ON commands are rejected,
+- after Arduino restart the override must be confirmed again.
 
 ## 6. Persistent configuration entities
 
@@ -250,6 +279,7 @@ Values set from Home Assistant and stored in EEPROM:
 - temperature warning thresholds
 - water level calibration
 - pump cutoff level
+- maintenance config (MC) request
 - light sensor calibration values
 - firmware-side RGBW table for User Presets 1-4
 
