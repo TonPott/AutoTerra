@@ -43,7 +43,7 @@ constexpr uint8_t HA_ENTITY_COUNT = 25;
 constexpr const char* HA_UNIQUE_ID = "autoterra_local_schedule_monitor";
 constexpr const char* HA_DEVICE_NAME = "AutoTerra Local Schedule Monitor";
 constexpr const char* SKETCH_IDENTITY =
-  "17_ha-local-schedule-monitor.ino - 17r2";
+  "17_ha-local-schedule-monitor.ino - 17r3";
 
 constexpr unsigned long I2C_STARTUP_GRACE_MS = 20000UL;
 constexpr unsigned long I2C_RETRY_MS = 10000UL;
@@ -505,6 +505,18 @@ bool consumeTcsInterrupt() {
   return pending;
 }
 
+void clearTcsInterruptFlags() {
+  noInterrupts();
+  tcsInterruptPending = false;
+#if defined(ARDUINO_ARCH_SAMD)
+  EExt_Interrupts extInt = g_APinDescription[PIN_TCS_INT].ulExtInt;
+  if (extInt != EXTERNAL_INT_NONE && extInt != EXTERNAL_INT_NMI) {
+    EIC->INTFLAG.reg = 1UL << static_cast<uint8_t>(extInt);
+  }
+#endif
+  interrupts();
+}
+
 bool consumeRtcInterrupt() {
   noInterrupts();
   bool pending = rtcInterruptPending;
@@ -807,8 +819,8 @@ bool configureTcsSensor() {
   lastTcsRecoveryMs = millis();
   detachInterrupt(digitalPinToInterrupt(PIN_TCS_INT));
   tcsInterruptAvailable = false;
+  clearTcsInterruptFlags();
   noInterrupts();
-  tcsInterruptPending = false;
   tcsHardwareInterruptCount = 0;
   interrupts();
   lastTcsInterruptObserved = 0;
@@ -867,6 +879,7 @@ bool configureTcsSensor() {
   }
 
   pinMode(PIN_TCS_INT, INPUT_PULLUP);
+  clearTcsInterruptFlags();
   attachInterrupt(digitalPinToInterrupt(PIN_TCS_INT), tcsDataReadyIsr, FALLING);
   tcsInterruptAvailable = true;
   tcsAvailable = true;
@@ -883,8 +896,6 @@ void recordTcsCycleFailure(const char* status, bool transportFailure) {
   }
   if (transportFailure) {
     recordTcsI2cError(status);
-  } else {
-    setTcsStatus(status);
   }
   if (tcsConsecutiveFailures >= TCS_FAILURE_CONFIRMATIONS) {
     markTcsUnavailable(status, false);
@@ -910,11 +921,18 @@ void updateTcsSensor() {
       recordTcsCycleFailure("SAMPLE_READ_ERROR", true);
       return;
     }
-    if ((status & TCS34725_STATUS_AINT) == 0 ||
-        (status & TCS34725_STATUS_AVALID) == 0) {
-      recordTcsCycleFailure("SAMPLE_FLAGS_INVALID", false);
+    bool aint = (status & TCS34725_STATUS_AINT) != 0;
+    bool avalid = (status & TCS34725_STATUS_AVALID) != 0;
+    if (!aint || !avalid) {
       if (!clearTcsInterrupt()) {
         recordTcsCycleFailure("INTERRUPT_CLEAR_ERROR", true);
+      } else {
+        clearTcsInterruptFlags();
+        if (!avalid) {
+          recordTcsCycleFailure("SAMPLE_AVALID_MISSING", false);
+        } else if (Serial) {
+          Serial.println(F("TCS,discarded already-cleared duplicate interrupt"));
+        }
       }
       return;
     }
@@ -922,6 +940,7 @@ void updateTcsSensor() {
       recordTcsCycleFailure("INTERRUPT_CLEAR_ERROR", true);
       return;
     }
+    clearTcsInterruptFlags();
 
     latestTcsReading = reading;
     latestTcsReadingMs = millis();
@@ -1823,7 +1842,7 @@ void configureHomeAssistant() {
   device.setName(HA_DEVICE_NAME);
   device.setManufacturer(AUTOTERRA_HA_MANUFACTURER);
   device.setModel(AUTOTERRA_HA_MODEL);
-  device.setSoftwareVersion("17r2");
+  device.setSoftwareVersion("17r3");
 
   HANumber* timeNumbers[] = {
     &event1HourNumber, &event1MinuteNumber,

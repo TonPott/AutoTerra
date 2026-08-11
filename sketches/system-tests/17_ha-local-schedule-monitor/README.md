@@ -1,6 +1,6 @@
 # Test 17: Local light schedule and monitoring
 
-Sketch identity: `17_ha-local-schedule-monitor.ino - 17r2`
+Sketch identity: `17_ha-local-schedule-monitor.ino - 17r3`
 
 This reduced integration test runs two daily lamp events locally on the Nano 33
 IoT and publishes the essential terrarium measurements to Home Assistant. It is
@@ -99,6 +99,14 @@ replaces the last meaningful DS3231 status in Home Assistant.
 Revision 17r2 also formats unlimited-hour uptime without relying on unsupported
 64-bit printf conversion.
 
+Revision 17r3 clears both the volatile TCS pending flag and the Nano 33 IoT EIC
+pending flag for A7/EXTINT3 after a checked sensor-interrupt clear. An isolated
+`AVALID=1`/`AINT=0` read is therefore treated as an already-cleared duplicate
+edge from the same integration cycle and discarded without changing the HA
+status. Missing `AVALID` remains a failed-cycle candidate, but only three
+consecutive semantic failures change availability and HA status. Transport errors
+remain immediate error conditions.
+
 Boot never changes the lamp. The first alarm after boot takes control. A valid
 stored RTC time is used without network access. When WiFi is available, NTP
 synchronizes the RTC at boot and every 24 hours using the server from
@@ -157,7 +165,7 @@ TCS34725 Status can report:
 - `ADDRESS_MISSING`, `ID_READ_ERROR`, `DEVICE_ID_INVALID`,
   `LIBRARY_BEGIN_ERROR`, `PERS_WRITE_ERROR`, `ENABLE_READ_ERROR`,
   `INTERRUPT_ENABLE_ERROR`, `INTERRUPT_UNAVAILABLE`
-- `SAMPLE_READ_ERROR`, `SAMPLE_FLAGS_INVALID`, `INTERRUPT_CLEAR_ERROR`,
+- `SAMPLE_READ_ERROR`, `SAMPLE_AVALID_MISSING`, `INTERRUPT_CLEAR_ERROR`,
   `STALE_STATUS_READ_ERROR`, `DATA_STALE`
 
 SHT45 Status can report:
