@@ -18,7 +18,7 @@ Production firmware should not be implemented until the documentation set has be
 - `HA_AUTOMATIONS.md`
 - `AGENTS.md`
 
-The production firmware sketch lives under `sketches/AutoTerraController/` and is only a compileable placeholder at this stage.
+The production firmware sketch lives under `sketches/alpha/AutoTerraController/` and is only a compileable placeholder at this stage.
 
 ## Main Goals
 
@@ -68,8 +68,9 @@ Main external modules:
 - `DECISIONS.md` - accepted design decisions and rationale
 - `AGENTS.md` - Codex working rules for this repository
 - `libraries.txt` - required Arduino libraries and their roles
-- `sketches/AutoTerraController/` - production firmware sketch and Arduino profile
-- `hardware-tests/` - manual hardware validation sketches and test documentation
+- `sketches/alpha/AutoTerraController/` - production firmware sketch and Arduino profile
+- `sketches/hardware-tests/` - numbered module-level hardware validation sketches
+- `sketches/system-tests/` - numbered cumulative Home Assistant/MQTT/OTA integration sketches
 
 ## Important Design Decisions
 
@@ -101,7 +102,7 @@ Linux / Codex Cloud / GitHub Actions:
 
 The setup scripts may use the network to update Arduino indexes, install the
 Nano 33 IoT core, and install the libraries listed in
-`sketches/AutoTerraController/sketch.yaml`.
+`sketches/alpha/AutoTerraController/sketch.yaml`.
 
 By default, the shared Arduino CLI home is:
 
@@ -134,19 +135,19 @@ Linux / Codex Cloud / GitHub Actions:
 ```
 
 The default FQBN is `arduino:samd:nano_33_iot`.
-Root compile checks use `sketches/AutoTerraController/` as the default production sketch. Hardware test sketches remain under `hardware-tests/` and can be compiled by setting `SKETCH=hardware-tests/<test-folder>`.
+Root compile checks use `sketches/alpha/AutoTerraController/` as the default production sketch. Numbered hardware and system tests can be compiled by setting `SKETCH` to the complete folder below `sketches/hardware-tests/` or `sketches/system-tests/`.
 
 Windows hardware-test compile:
 
 ```powershell
-$env:SKETCH = "hardware-tests/i2c-bus-scan"
+$env:SKETCH = "sketches/hardware-tests/01_i2c-bus-scan"
 .\scripts\check-arduino.ps1
 ```
 
 Linux/macOS hardware-test compile:
 
 ```bash
-SKETCH=hardware-tests/i2c-bus-scan ./scripts/check-arduino.sh
+SKETCH=sketches/hardware-tests/01_i2c-bus-scan ./scripts/check-arduino.sh
 ```
 
 If a compile check reports that the Arduino toolchain is not prepared, run the

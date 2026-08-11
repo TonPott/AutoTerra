@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEFAULT_SKETCH="sketches/AutoTerraController"
+DEFAULT_SKETCH="sketches/alpha/AutoTerraController"
 TOOLCHAIN_MISSING_MESSAGE="Arduino toolchain is not prepared. Run scripts/setup-arduino once, then retry the compile check."
 
 autoterra_arduino_home() {

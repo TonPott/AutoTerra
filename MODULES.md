@@ -7,7 +7,7 @@ The goal is clear module boundaries. `AutoTerraController.ino` should coordinate
 ## 1. Module overview
 
 ```text
-sketches/AutoTerraController/AutoTerraController.ino
+sketches/alpha/AutoTerraController/AutoTerraController.ino
 
 Config.h / Config.cpp
 Types.h

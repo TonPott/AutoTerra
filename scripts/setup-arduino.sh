@@ -95,7 +95,7 @@ for library in "${libraries[@]}"; do
   arduino-cli lib install "$library"
 done
 
-if [[ -f "$REPO_ROOT/sketches/AutoTerraController/sketch.yaml" ]]; then
+if [[ -f "$REPO_ROOT/sketches/alpha/AutoTerraController/sketch.yaml" ]]; then
   bash "$REPO_ROOT/scripts/check-arduino.sh"
 fi
 

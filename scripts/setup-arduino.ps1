@@ -102,7 +102,7 @@ foreach ($Library in $Libraries) {
     arduino-cli lib install $Library
 }
 
-if (Test-Path (Join-Path $RepoRoot "sketches/AutoTerraController/sketch.yaml")) {
+if (Test-Path (Join-Path $RepoRoot "sketches/alpha/AutoTerraController/sketch.yaml")) {
     & (Join-Path $PSScriptRoot "check-arduino.ps1")
 }
 

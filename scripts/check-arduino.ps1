@@ -137,7 +137,7 @@ function Get-SafeSketchName([string] $SketchPath) {
 Initialize-ArduinoConfig
 Assert-ArduinoToolchainPrepared
 
-$DefaultSketch = "sketches/AutoTerraController"
+$DefaultSketch = "sketches/alpha/AutoTerraController"
 $Sketch = if ($env:SKETCH) { $env:SKETCH } else { $DefaultSketch }
 $Fqbn = if ($env:FQBN) { $env:FQBN } else { "arduino:samd:nano_33_iot" }
 

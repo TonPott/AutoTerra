@@ -19,9 +19,9 @@ It does not redefine current requirements. The target behavior remains documente
 
 - Verify ArduinoHA text-like sensor behavior is already completed successfully, but keep the result documented as an accepted premise.
 - Confirm that fan PWM driver inversion is handled only inside `FanControl`.
-- Use the first `hardware-tests/fan-pwm-tach` sketch to validate wiring, driver inversion, and tach reading with `analogWrite()` only.
-- Use the separate `hardware-tests/fan-pwm-calibration` sketch to collect minimum startup, minimum stable running, and 5%-step `analogWrite()` RPM data.
-- Use the separate `hardware-tests/fan-pwm-frequency-ab` sketch to compare Arduino `analogWrite()` with approximately 25 kHz PWM when the local D6 timer setup is safe.
+- Use the first `sketches/hardware-tests/03_fan-pwm-tach` sketch to validate wiring, driver inversion, and tach reading with `analogWrite()` only.
+- Use the separate `sketches/hardware-tests/04_fan-pwm-calibration` sketch to collect minimum startup, minimum stable running, and 5%-step `analogWrite()` RPM data.
+- Use the separate `sketches/hardware-tests/05_fan-pwm-frequency-ab` sketch to compare Arduino `analogWrite()` with approximately 25 kHz PWM when the local D6 timer setup is safe.
 - Validate that the selected ArduinoHA entity types work as expected for fan, select, number, binary sensor, button, switch, and text-like sensor output.
 - Validate integrated RTC scheduling behavior around RTClib alarms after `RtcClock` is implemented.
 - Confirm the final pin map against the real hardware layout before firmware implementation.
@@ -34,7 +34,7 @@ It does not redefine current requirements. The target behavior remains documente
 
 ## Firmware implementation phases
 
-- Phase 1: compileable project skeleton under `sketches/AutoTerraController/`.
+- Phase 1: compileable project skeleton under `sketches/alpha/AutoTerraController/`.
 - Phase 2: infrastructure modules: Debug, Config, Types, TimeSync, Persistence.
 - Phase 3: sensor modules: SHT45, NTC, LiquidSensor, TCS34725.
 - Phase 4: actuator modules: IRControl, Fade, LightRuntime, FanControl, PumpSafety.
@@ -47,10 +47,11 @@ Open implementation tasks:
 - Implement User Preset RGBW editor entities.
 - Persist the User Preset RGBW table in the config blob.
 - Ensure schedule and fade logic resolve User Presets through the stored RGBW model.
+- Continue persistent User Presets, fade restart recovery, and time fallback in planned System Test 18; Test 17 is the reduced local-schedule monitor.
 
 ## Hardware validation tasks
 
-- Manual hardware validation sketches and test documentation live under [`hardware-tests/`](hardware-tests/README.md).
+- Manual hardware validation sketches and test documentation live under [`sketches/hardware-tests/`](sketches/hardware-tests/README.md).
 - Integrate the v1 fan PWM-to-RPM calibration table from the accepted `analogWrite()` results.
 - Test fan tach readings with separate external 10 kΩ pull-ups to 3.3 V.
 - Evaluate the 6-hour stabilization rule with the real water surface behavior during production firmware validation.
@@ -74,6 +75,11 @@ Open implementation tasks:
 - Revalidate Test 7 fault recovery on hardware: boot and reconnect with SHT45,
   TCS34725, and DS3231 absent in turn; verify entity expiry, NTP/alarm recovery,
   watchdog restart, and OTA access during the recurring startup grace window.
+- Validate System Test 17 with WiFi and MQTT absent: EEPROM config and both
+  date-specific DS3231 alarms must start within 20 seconds, while later reconnects
+  only republish HA state and never repeat IR commands.
+- Validate Test 17 power-state discovery through both the TCS direction path and
+  the deterministic POWER-SUN fallback, including OFF as the requested target.
 
 ## Validated findings
 
@@ -93,11 +99,15 @@ Open implementation tasks:
   EXTERNAL_INT_10 and is suitable for the staged DS3231 Alarm1 interrupt test.
 - Test 3 is accepted after the 30-second Alarm1 interrupt appeared correctly in
   Home Assistant while all earlier sensor functions remained operational.
-- Test 4 is accepted after long-running hardware validation of NTP/RTC time,
-  both daily alarm interrupts, day-boundary scheduling, continued water/TCS
-  measurements, Home Assistant updates, autonomous restart/reconnect recovery,
-  and OTA reachability. Normalized R/G/B totalled approximately 99.2 percent
-  and CIE x/y responded to light-color changes.
+- The historical Test 4 revision was accepted after long-running validation of
+  NTP/RTC time, both daily alarms, day-boundary scheduling, water/TCS updates,
+  reconnect recovery, and OTA. R/G/B totalled about 99.2 percent and CIE x/y
+  responded to light-color changes.
+- Test 4r1 replaces its RTC, TCS, I2C, MQTT, and watchdog foundation while
+  retaining the historical interface. It requires renewed hardware validation:
+  offline alarms, invalid-time NTP recovery, separate and shared I2C faults,
+  saturation publication, stale expiry, MQTT hard recovery, and OTA must pass
+  before 4r1 is accepted as a robust base.
 - Test 5 is accepted after both scheduled NEC toggle commands changed the
   expected Home Assistant state and the physical lamp correctly. Controller
   restart did not alter the lamp, water/TCS updates and daily alarm rearming
@@ -148,10 +158,10 @@ Open implementation tasks:
   MANUAL/AUTO mode switching, fixed fan curves, 10% minimum PWM, 50% AUTO
   fallback, fallback recovery, and continued previous functions passed on
   hardware.
-- Test 11 `ha-eeprom-persistence` is accepted after EEPROM availability,
+- Test 11 `11_ha-eeprom-persistence` is accepted after EEPROM availability,
   config restore, boot count, reload/defaults, MQTT republish, OTA reachability,
   and continued previous functions passed on hardware.
-- Test 12 `ha-pump-safety` is accepted after fresh-water boot gating,
+- Test 12 `12_ha-pump-safety` is accepted after fresh-water boot gating,
   persisted normal maintenance enable, immediate no-liquid cutoff, the 20 s
   lockout, non-persistent post-lockout maintenance override, and continued
   previous functions passed on hardware.
@@ -192,7 +202,7 @@ Open implementation tasks:
 - Manual fan PWM calibration `analogWrite()` run completed successfully.
 - Observed analogWrite-based minimum startup for both fans at 10% effective PWM; fan 1 alone started at 8%, fan 2 did not.
 - Observed analogWrite-based minimum stable running for both fans at 8% effective PWM after spin-up; fan 1 alone kept running at 5%, fan 2 did not.
-- Collected 5%-step analogWrite-based RPM data from 0% through 100%; this data is documented in `hardware-tests/fan-pwm-calibration/README.md`.
+- Collected 5%-step analogWrite-based RPM data from 0% through 100%; this data is documented in `sketches/hardware-tests/04_fan-pwm-calibration/README.md`.
 - Manual fan PWM frequency A/B test completed successfully in both `analogWrite()` and local approximately 25 kHz TCC0 modes.
 - Observed approximately 25 kHz mode producing lower RPM than `analogWrite()` through much of the low-to-mid range, similar RPM at 75%, and slightly higher RPM at 100% in the A/B run.
 - Observed no audible difference in sound profile or volume between `analogWrite()` and approximately 25 kHz PWM during the A/B test.
@@ -249,12 +259,12 @@ Open implementation tasks:
 ## Out of scope for v1
 
 - Custom MQTT payload architecture.
-- Run cumulative Test 16 `hardware-tests/ha-tcs-rgbw-calibration` across
+- Run cumulative Test 16 `sketches/system-tests/16_ha-tcs-rgbw-calibration` across
   daylight, room-light, and weather conditions. Export its timestamped dual-
   exposure RGBC records together with external HA histories, then evaluate
   whether a robust lamp RGBW estimator is practical. The full Test 15 runtime
-  remains active, while only the ten calibration entities plus the retained
-  Lux sensor are exposed in HA.
+  remains active, while only the ten calibration entities, retained Lux sensor,
+  and Sketch Identity are exposed in HA (12 entities total).
   Keep the v1 Clear-channel on/off requirement unchanged until the collected
   data supports a broader model.
 - Automatic fan restart attempts.
