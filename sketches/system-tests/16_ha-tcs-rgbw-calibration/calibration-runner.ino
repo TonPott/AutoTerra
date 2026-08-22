@@ -1,5 +1,6 @@
 constexpr unsigned long CAL_ACK_TIMEOUT_MS = 60000UL;
-constexpr unsigned long CAL_TARGET_SETTLE_MS = 250UL;
+constexpr unsigned long CAL_RELATIVE_TARGET_SETTLE_MS = 250UL;
+constexpr unsigned long CAL_PRESET_TARGET_SETTLE_MS = 1500UL;
 constexpr unsigned long CAL_EXPOSURE_TIMEOUT_MS = 4000UL;
 constexpr unsigned long CAL_STATE_PUBLISH_MS = 10000UL;
 constexpr unsigned long CAL_RTC_POLL_MS = 10000UL;
@@ -8,7 +9,7 @@ constexpr uint8_t CAL_DISCARD_CYCLES = 2;
 constexpr uint8_t CAL_AVERAGE_CYCLES = 5;
 constexpr uint16_t CAL_SHORT_SATURATION = 10240;
 constexpr uint16_t CAL_LONG_SATURATION = 65535;
-constexpr uint16_t CAL_PROFILE_SAMPLE_COUNT = 175;
+constexpr uint16_t CAL_PROFILE_SAMPLE_COUNT = 200;
 
 struct CalTarget {
   RgbwState rgbw;
@@ -45,6 +46,7 @@ enum CalState {
   CAL_ARM_POWER_OFF,
   CAL_ARM_WAIT_OFF,
   CAL_WAIT_ROOM_ACK,
+  CAL_RELEASE_ROOM_REQUEST,
   CAL_PREPARE_TARGET,
   CAL_APPLY_TARGET,
   CAL_SETTLE_TARGET,
@@ -60,6 +62,10 @@ enum CalPowerDelta {
 };
 
 CalTarget calRelativeTarget(const RgbwState& rgbw, const char* code);
+CalTarget calPresetTarget(
+  const RgbwState& rgbw, const char* code, uint8_t commandIndex
+);
+CalTarget calWhiteResetTarget();
 CalTarget calProfileTarget(uint16_t index);
 bool calGetRawData(CalRawReading& reading);
 CalPowerDelta calReadPowerDelta();
@@ -72,24 +78,27 @@ bool calRoomAcknowledged = false;
 bool calLampOn = false;
 bool calLampStateKnown = false;
 bool calPendingPublish = true;
-bool calPresetSent = false;
 bool calLongExposure = false;
 const char* calStatus = "DISARMED";
+const char* calRoomRequestState = "IDLE";
+const char* calPhaseState = "IDLE";
 unsigned long calStateEnteredMs = 0;
 unsigned long calRoomRequestStartedMs = 0;
 unsigned long calExposureStartedMs = 0;
 unsigned long calLastPublishMs = 0;
+unsigned long calLastEnvironmentPublishMs = 0;
+unsigned long calLastLivePublishMs = 0;
 unsigned long calLastRtcPollMs = 0;
-unsigned long calRunStartedMs = 0;
 unsigned long calLastTcsRecoveryMs = 0;
 unsigned long calArmVerificationStartedMs = 0;
 uint32_t calAckSequence = 0;
 uint32_t calRequestAckSequence = 0;
-uint32_t calRunId = 0;
 uint32_t calLastScheduledKey = 0;
-uint16_t calSampleId = 0;
+uint32_t calMeasurementSequence = 0;
 uint16_t calProfileIndex = 0;
 uint8_t calRoomPhase = 0;
+uint8_t calPresetSendCount = 0;
+uint8_t calArmWhiteSendCount = 0;
 RgbwState calCurrentRgbw = {0, 0, 0, 10};
 CalTarget calCurrentTarget = {};
 CalExposure calExposure = {};
@@ -97,15 +106,20 @@ CalRawReading calShortReading = {};
 CalRawReading calLongReading = {};
 bool calShortSaturated = false;
 bool calLongSaturated = false;
-char calLatestRecord[192] = "NO_SAMPLE";
 DateTime calLatestRtcTime;
 bool calHasRtcTime = false;
 uint8_t calRtcReadFailures = 0;
 uint16_t calArmBaselineClear = 0;
 uint32_t calArmBaselineSequence = 0;
+uint32_t calObservedLiveResumeSequence = 0;
+bool calEnvironmentPublishPending = true;
+bool calLivePublishPending = true;
+bool calHasPublishedWaterLevel = false;
+bool calLastPublishedWaterLevelUnknown = true;
 
-static_assert(sizeof(calLatestRecord) < 256,
-              "Calibration sample must fit Home Assistant state limits");
+void calibrationRtcStatusChanged() {
+  calPendingPublish = true;
+}
 
 bool calibrationOwnsLight() {
   return calArmed || calActive || calState != CAL_IDLE;
@@ -137,23 +151,16 @@ void calSetStatus(const char* status) {
 }
 
 void calSetBootStatus() {
-#if defined(ARDUINO_ARCH_SAMD)
-  uint8_t cause = PM->RCAUSE.reg;
-  if ((cause & PM_RCAUSE_WDT) != 0) {
-    calSetStatus("BOOT_WATCHDOG_RESET");
-  } else if ((cause & PM_RCAUSE_BOD33) != 0 ||
-             (cause & PM_RCAUSE_BOD12) != 0) {
-    calSetStatus("BOOT_BROWNOUT_RESET");
-  } else if ((cause & PM_RCAUSE_EXT) != 0) {
-    calSetStatus("BOOT_EXTERNAL_RESET");
-  } else if ((cause & PM_RCAUSE_SYST) != 0) {
-    calSetStatus("BOOT_SYSTEM_RESET");
+  static char bootStatus[48] = {};
+  if (strcmp(bootResetCause, "BOOT_WATCHDOG_RESET") == 0) {
+    snprintf(
+      bootStatus, sizeof(bootStatus),
+      "BOOT_WATCHDOG_%s", bootWatchdogPhase
+    );
+    calSetStatus(bootStatus);
   } else {
-    calSetStatus("BOOT_POWER_ON");
+    calSetStatus(bootResetCause);
   }
-#else
-  calSetStatus("BOOT_RESET");
-#endif
 }
 
 void calClearCompetingLightWork() {
@@ -166,15 +173,26 @@ void calClearCompetingLightWork() {
   pendingIrStatePublish = true;
 }
 
-void calDisableStandaloneAlarms() {
+bool calDisableStandaloneAlarms() {
   if (!rtcAvailable) {
-    return;
+    return false;
   }
-  rtc.disableAlarm(1);
-  rtc.disableAlarm(2);
-  rtc.clearAlarm(1);
-  rtc.clearAlarm(2);
+  uint8_t control = 0;
+  uint8_t status = 0;
+  bool ok =
+    readI2cRegisters(I2C_ADDRESS_RTC, 0x0E, &control, 1) &&
+    readI2cRegisters(I2C_ADDRESS_RTC, 0x0F, &status, 1) &&
+    writeI2cRegisterChecked(
+      I2C_ADDRESS_RTC, 0x0E, control & static_cast<uint8_t>(~0x03)
+    ) &&
+    writeI2cRegisterChecked(
+      I2C_ADDRESS_RTC, 0x0F, status & static_cast<uint8_t>(~0x03)
+    );
   rtcAlarmsConfigured = false;
+  if (!ok) {
+    setRtcAvailable(false, "RTC_ALARM_DISABLE_FAILED");
+  }
+  return ok;
 }
 
 void calRestoreTest15LightControl() {
@@ -194,6 +212,8 @@ void calRestoreTcsDefault() {
     clearTcsInterruptChecked();
   if (!restored) {
     recordTcsCycleFailure("CAL_RESTORE_TCS_FAILED");
+  } else {
+    calibrationLiveResumeSequence = tcsReadingSequence;
   }
   latestTcsReadingMs = millis();
 }
@@ -252,6 +272,8 @@ void calAbort(const char* reason) {
   calActive = false;
   calArmed = false;
   calRoomRequested = false;
+  calRoomRequestState = "IDLE";
+  calPhaseState = "IDLE";
   calState = CAL_IDLE;
   calSetStatus(reason);
   calReleaseLightOwnership();
@@ -293,10 +315,15 @@ void onCalibrationArmCommand(bool state, HASwitch* sender) {
   }
 
   calClearCompetingLightWork();
-  calDisableStandaloneAlarms();
+  if (!calDisableStandaloneAlarms()) {
+    calAbort("ARM_FAILED_RTC_ALARM_DISABLE");
+    sender->setState(false);
+    return;
+  }
   calLampOn = false;
   calLampStateKnown = false;
   calArmed = false;
+  calArmWhiteSendCount = 0;
   calState = CAL_ARM_TOGGLE_PROBE;
   calStateEnteredMs = millis();
   calSetStatus("ARMING_POWER_PROBE");
@@ -322,9 +349,7 @@ void configureCalibrationHomeAssistant() {
   calibrationRtcStatusSensor.setName("Calibration RTC Status");
   calibrationRtcStatusSensor.setObjectId("terrarium_calibration_rtc_status");
   calibrationRtcStatusSensor.setIcon("mdi:clock-check-outline");
-  calibrationRtcTimeSensor.setName("Calibration RTC Time");
-  calibrationRtcTimeSensor.setObjectId("terrarium_calibration_rtc_time");
-  calibrationRtcTimeSensor.setIcon("mdi:clock-outline");
+
   calibrationTcsAvailableSensor.setName("Calibration TCS Available");
   calibrationTcsAvailableSensor.setObjectId("terrarium_calibration_tcs_available");
   calibrationTcsAvailableSensor.setIcon("mdi:brightness-5");
@@ -346,24 +371,121 @@ void configureCalibrationHomeAssistant() {
   calibrationStatusSensor.setObjectId("terrarium_calibration_status");
   calibrationStatusSensor.setIcon("mdi:list-status");
   calibrationRoomRequestSensor.setName("Calibration Room Light Request");
-  calibrationRoomRequestSensor.setObjectId("terrarium_calibration_room_light_request");
+  calibrationRoomRequestSensor.setObjectId(
+    "terrarium_calibration_room_light_request_state"
+  );
   calibrationRoomRequestSensor.setIcon("mdi:ceiling-light-outline");
-  calibrationRoomRequestSensor.setCurrentState(false);
+  calibrationRoomRequestSensor.setForceUpdate(true);
   calibrationRoomAckSwitch.setName("Calibration Room Light ACK");
   calibrationRoomAckSwitch.setObjectId("terrarium_calibration_room_light_ack");
   calibrationRoomAckSwitch.setIcon("mdi:check-circle-outline");
   calibrationRoomAckSwitch.setCurrentState(false);
   calibrationRoomAckSwitch.onCommand(onCalibrationRoomAckCommand);
-  calibrationSampleSensor.setName("Calibration Sample Record");
-  calibrationSampleSensor.setObjectId("terrarium_calibration_sample_record");
-  calibrationSampleSensor.setIcon("mdi:database-export-outline");
-  calibrationSampleSensor.setForceUpdate(true);
   sketchIdentitySensor.setName("Calibration Sketch");
   sketchIdentitySensor.setObjectId("terrarium_calibration_sketch");
   sketchIdentitySensor.setIcon("mdi:chip");
+
+  calibrationPhaseSensor.setName("Calibration Phase");
+  calibrationPhaseSensor.setObjectId("terrarium_calibration_phase");
+  calibrationPhaseSensor.setIcon("mdi:lightbulb-group-outline");
+  calibrationPhaseSensor.setForceUpdate(true);
+  calibrationTargetKindSensor.setName("Calibration Target Kind");
+  calibrationTargetKindSensor.setObjectId("terrarium_calibration_target_kind");
+  calibrationTargetKindSensor.setIcon("mdi:palette-outline");
+  calibrationTargetKindSensor.setForceUpdate(true);
+  calibrationTargetPowerSensor.setName("Calibration Target Power");
+  calibrationTargetPowerSensor.setObjectId("terrarium_calibration_target_power");
+  calibrationTargetPowerSensor.setIcon("mdi:power");
+  calibrationTargetRedSensor.setName("Calibration Target Red");
+  calibrationTargetRedSensor.setObjectId("terrarium_calibration_target_red");
+  calibrationTargetRedSensor.setIcon("mdi:alpha-r-box-outline");
+  calibrationTargetGreenSensor.setName("Calibration Target Green");
+  calibrationTargetGreenSensor.setObjectId("terrarium_calibration_target_green");
+  calibrationTargetGreenSensor.setIcon("mdi:alpha-g-box-outline");
+  calibrationTargetBlueSensor.setName("Calibration Target Blue");
+  calibrationTargetBlueSensor.setObjectId("terrarium_calibration_target_blue");
+  calibrationTargetBlueSensor.setIcon("mdi:alpha-b-box-outline");
+  calibrationTargetWhiteSensor.setName("Calibration Target White");
+  calibrationTargetWhiteSensor.setObjectId("terrarium_calibration_target_white");
+  calibrationTargetWhiteSensor.setIcon("mdi:alpha-w-box-outline");
+
+  calibrationShortRedSensor.setName("Calibration Short Raw Red");
+  calibrationShortRedSensor.setObjectId("terrarium_calibration_short_raw_red");
+  calibrationShortGreenSensor.setName("Calibration Short Raw Green");
+  calibrationShortGreenSensor.setObjectId("terrarium_calibration_short_raw_green");
+  calibrationShortBlueSensor.setName("Calibration Short Raw Blue");
+  calibrationShortBlueSensor.setObjectId("terrarium_calibration_short_raw_blue");
+  calibrationShortClearSensor.setName("Calibration Short Raw Clear");
+  calibrationShortClearSensor.setObjectId("terrarium_calibration_short_raw_clear");
+  calibrationLongRedSensor.setName("Calibration Long Raw Red");
+  calibrationLongRedSensor.setObjectId("terrarium_calibration_long_raw_red");
+  calibrationLongGreenSensor.setName("Calibration Long Raw Green");
+  calibrationLongGreenSensor.setObjectId("terrarium_calibration_long_raw_green");
+  calibrationLongBlueSensor.setName("Calibration Long Raw Blue");
+  calibrationLongBlueSensor.setObjectId("terrarium_calibration_long_raw_blue");
+  calibrationLongClearSensor.setName("Calibration Long Raw Clear");
+  calibrationLongClearSensor.setObjectId("terrarium_calibration_long_raw_clear");
+  calibrationShortSaturatedSensor.setName("Calibration Short Saturated");
+  calibrationShortSaturatedSensor.setObjectId(
+    "terrarium_calibration_short_saturated"
+  );
+  calibrationShortSaturatedSensor.setIcon("mdi:brightness-7");
+  calibrationLongSaturatedSensor.setName("Calibration Long Saturated");
+  calibrationLongSaturatedSensor.setObjectId(
+    "terrarium_calibration_long_saturated"
+  );
+  calibrationLongSaturatedSensor.setIcon("mdi:brightness-7");
+  calibrationMeasurementSequenceSensor.setName(
+    "Calibration Measurement Sequence"
+  );
+  calibrationMeasurementSequenceSensor.setObjectId(
+    "terrarium_calibration_measurement_sequence"
+  );
+  calibrationMeasurementSequenceSensor.setIcon("mdi:counter");
+  calibrationMeasurementSequenceSensor.setStateClass("total_increasing");
+
+  calibrationLiveRedSensor.setName("Calibration Live Raw Red");
+  calibrationLiveRedSensor.setObjectId("terrarium_calibration_live_raw_red");
+  calibrationLiveRedSensor.setStateClass("measurement");
+  calibrationLiveRedSensor.setForceUpdate(true);
+  calibrationLiveRedSensor.setExpireAfter(CAL_MONITOR_ENTITY_EXPIRE_SECONDS);
+  calibrationLiveGreenSensor.setName("Calibration Live Raw Green");
+  calibrationLiveGreenSensor.setObjectId("terrarium_calibration_live_raw_green");
+  calibrationLiveGreenSensor.setStateClass("measurement");
+  calibrationLiveGreenSensor.setForceUpdate(true);
+  calibrationLiveGreenSensor.setExpireAfter(CAL_MONITOR_ENTITY_EXPIRE_SECONDS);
+  calibrationLiveBlueSensor.setName("Calibration Live Raw Blue");
+  calibrationLiveBlueSensor.setObjectId("terrarium_calibration_live_raw_blue");
+  calibrationLiveBlueSensor.setStateClass("measurement");
+  calibrationLiveBlueSensor.setForceUpdate(true);
+  calibrationLiveBlueSensor.setExpireAfter(CAL_MONITOR_ENTITY_EXPIRE_SECONDS);
+  calibrationLiveClearSensor.setName("Calibration Live Raw Clear");
+  calibrationLiveClearSensor.setObjectId("terrarium_calibration_live_raw_clear");
+  calibrationLiveClearSensor.setStateClass("measurement");
+  calibrationLiveClearSensor.setForceUpdate(true);
+  calibrationLiveClearSensor.setExpireAfter(CAL_MONITOR_ENTITY_EXPIRE_SECONDS);
 }
+void calRemoveLegacyEntity(const char* component, const char* uniqueId) {
+  char topic[160] = {};
+  snprintf(
+    topic, sizeof(topic), "homeassistant/%s/%s/%s/config",
+    component, CALIBRATION_HA_UNIQUE_ID, uniqueId
+  );
+  mqtt.publish(topic, "", true);
+  snprintf(
+    topic, sizeof(topic), "aha/%s/%s/stat_t",
+    CALIBRATION_HA_UNIQUE_ID, uniqueId
+  );
+  mqtt.publish(topic, "", true);
+}
+
 void calibrationOnMqttConnected() {
+  calRemoveLegacyEntity("sensor", "cal_sample_record");
+  calRemoveLegacyEntity("sensor", "cal_rtc_time");
+  calRemoveLegacyEntity("binary_sensor", "cal_room_light_request");
   calPendingPublish = true;
+  calEnvironmentPublishPending = true;
+  calLivePublishPending = true;
 }
 
 void calibrationOnMqttDisconnected() {
@@ -390,53 +512,112 @@ CalTarget calRelativeTarget(const RgbwState& rgbw, const char* code) {
   return {rgbw, code, IR_COMMAND_COUNT, false};
 }
 
+CalTarget calPresetTarget(const RgbwState& rgbw,
+                          const char* code,
+                          uint8_t commandIndex) {
+  return {rgbw, code, commandIndex, false};
+}
+
+CalTarget calWhiteResetTarget() {
+  return calPresetTarget(
+    {0, 0, 0, 10}, "RESET_WHITE", IR_COMMAND_COLOR_WHITE
+  );
+}
+
 CalTarget calProfileTarget(uint16_t index) {
   if (index == 0) {
     return {{0, 0, 0, 0}, "BASE", IR_COMMAND_COUNT, true};
   }
   index--;
 
-  if (index < 76) {
-    uint8_t channel = index / 19;
-    uint8_t position = index % 19;
-    uint8_t level = position < 10 ? position + 1 : 19 - position;
-    RgbwState state = {0, 0, 0, 0};
-    calSetChannel(state, channel, level);
-    const char* codes[] = {"R", "G", "B", "W"};
-    return calRelativeTarget(state, codes[channel]);
+  const char* channelCodes[] = {"R", "G", "B", "W"};
+  const char* anchorCodes[] = {"A_RED", nullptr, "A_BLUE", "A_WHITE"};
+  constexpr uint8_t anchorCommands[] = {
+    IR_COMMAND_COLOR_RED, IR_COMMAND_COUNT,
+    IR_COMMAND_COLOR_BLUE, IR_COMMAND_COLOR_WHITE
+  };
+
+  for (uint8_t channel = 0; channel < 4; channel++) {
+    bool hasAnchor = anchorCommands[channel] < IR_COMMAND_COUNT;
+    uint8_t blockLength = 20 + (hasAnchor ? 1 : 0) + 1;
+    if (index >= blockLength) {
+      index -= blockLength;
+      continue;
+    }
+
+    if (index < 10) {
+      RgbwState state = {0, 0, 0, 0};
+      calSetChannel(state, channel, index + 1);
+      return calRelativeTarget(state, channelCodes[channel]);
+    }
+
+    if (hasAnchor && index == 10) {
+      RgbwState state = {0, 0, 0, 0};
+      calSetChannel(state, channel, 10);
+      return calPresetTarget(
+        state, anchorCodes[channel], anchorCommands[channel]
+      );
+    }
+
+    uint8_t descendingIndex = index - 10 - (hasAnchor ? 1 : 0);
+    if (descendingIndex < 10) {
+      RgbwState state = {0, 0, 0, 0};
+      calSetChannel(state, channel, 9 - descendingIndex);
+      return calRelativeTarget(state, channelCodes[channel]);
+    }
+    return calWhiteResetTarget();
   }
-  index -= 76;
 
   constexpr uint8_t pairs[6][2] = {
     {0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}
   };
   const char* pairCodes[] = {"RG", "RB", "RW", "GB", "GW", "BW"};
-  if (index < 60) {
-    uint8_t pair = index / 10;
-    uint8_t level = (index % 10) + 1;
-    RgbwState state = {0, 0, 0, 0};
-    calSetChannel(state, pairs[pair][0], level);
-    calSetChannel(state, pairs[pair][1], level);
-    return calRelativeTarget(state, pairCodes[pair]);
+  for (uint8_t pair = 0; pair < 6; pair++) {
+    bool hasAnchor = pair == 1;
+    uint8_t blockLength = 10 + (hasAnchor ? 1 : 0) + 1;
+    if (index >= blockLength) {
+      index -= blockLength;
+      continue;
+    }
+
+    if (index < 10) {
+      uint8_t level = index + 1;
+      RgbwState state = {0, 0, 0, 0};
+      calSetChannel(state, pairs[pair][0], level);
+      calSetChannel(state, pairs[pair][1], level);
+      return calRelativeTarget(state, pairCodes[pair]);
+    }
+    if (hasAnchor && index == 10) {
+      return calPresetTarget(
+        {10, 0, 10, 0}, "A_PURPLE", IR_COMMAND_COLOR_PURPLE
+      );
+    }
+    return calWhiteResetTarget();
   }
-  index -= 60;
 
   if (index < 10) {
     uint8_t level = index + 1;
     return calRelativeTarget({level, level, level, level}, "ALL");
   }
-  index -= 10;
+  if (index == 10) {
+    return calWhiteResetTarget();
+  }
+  index -= 11;
 
   constexpr uint8_t unequal[3][2] = {{2, 8}, {5, 10}, {8, 2}};
-  if (index < 18) {
-    uint8_t pair = index / 3;
-    uint8_t point = index % 3;
-    RgbwState state = {0, 0, 0, 0};
-    calSetChannel(state, pairs[pair][0], unequal[point][0]);
-    calSetChannel(state, pairs[pair][1], unequal[point][1]);
-    return calRelativeTarget(state, pairCodes[pair]);
+  for (uint8_t pair = 0; pair < 6; pair++) {
+    if (index >= 4) {
+      index -= 4;
+      continue;
+    }
+    if (index < 3) {
+      RgbwState state = {0, 0, 0, 0};
+      calSetChannel(state, pairs[pair][0], unequal[index][0]);
+      calSetChannel(state, pairs[pair][1], unequal[index][1]);
+      return calRelativeTarget(state, pairCodes[pair]);
+    }
+    return calWhiteResetTarget();
   }
-  index -= 18;
 
   constexpr RgbwState presetRgbw[10] = {
     {1, 1, 1, 4}, {1, 3, 1, 6}, {1, 4, 1, 8}, {0, 1, 2, 1},
@@ -455,8 +636,9 @@ CalTarget calProfileTarget(uint16_t index) {
     "WHITE", "YELLOW", "BLUE"
   };
   uint8_t preset = index < 10 ? index : 9;
-  return {presetRgbw[preset], presetCodes[preset],
-          presetCommands[preset], false};
+  return calPresetTarget(
+    presetRgbw[preset], presetCodes[preset], presetCommands[preset]
+  );
 }
 
 bool calApplyTarget() {
@@ -482,14 +664,19 @@ bool calApplyTarget() {
     return false;
   }
 
-  if (calCurrentTarget.presetCommandIndex < IR_COMMAND_COUNT && !calPresetSent) {
-    if (!calSendIrWhenReady(calCurrentTarget.presetCommandIndex,
-                            calCurrentTarget.code)) {
-      return false;
+  if (calCurrentTarget.presetCommandIndex < IR_COMMAND_COUNT) {
+    if (calPresetSendCount < 2) {
+      if (!calSendIrWhenReady(calCurrentTarget.presetCommandIndex,
+                              calCurrentTarget.code)) {
+        return false;
+      }
+      calPresetSendCount++;
+      if (calPresetSendCount < 2) {
+        return false;
+      }
+      calCurrentRgbw = calCurrentTarget.rgbw;
+      setRgbwModel(calCurrentRgbw);
     }
-    calCurrentRgbw = calCurrentTarget.rgbw;
-    setRgbwModel(calCurrentRgbw);
-    calPresetSent = true;
     return true;
   }
 
@@ -540,10 +727,13 @@ bool calGetRawData(CalRawReading& reading) {
   bool aint = (status & TCS34725_STATUS_AINT) != 0;
   bool avalid = (status & TCS34725_STATUS_AVALID) != 0;
   if (!aint || !avalid) {
-    clearTcsInterruptChecked();
-    recordTcsCycleFailure(!aint && !avalid
-      ? "CAL_SAMPLE_AINT_AVALID_MISSING"
-      : (!aint ? "CAL_SAMPLE_AINT_MISSING" : "CAL_SAMPLE_AVALID_MISSING"));
+    if (!clearTcsInterruptChecked()) {
+      recordTcsCycleFailure("CAL_SAMPLE_CLEAR_FAILED");
+    } else if (!avalid) {
+      recordTcsCycleFailure("CAL_SAMPLE_AVALID_MISSING");
+    } else if (Serial) {
+      Serial.println(F("CAL_TCS,discarded already-cleared duplicate interrupt"));
+    }
     return false;
   }
   if (!clearTcsInterruptChecked()) {
@@ -717,16 +907,6 @@ void calDrainTcs() {
   latestTcsReadingMs = nowMs;
   tcsReadingSequence++;
 }
-uint32_t calCurrentUtcEpoch() {
-  if (!calHasRtcTime) {
-    return 0;
-  }
-  uint32_t localEpoch = calLatestRtcTime.unixtime();
-  return localEpoch > TEST_LOCAL_UTC_OFFSET_SECONDS
-    ? localEpoch - TEST_LOCAL_UTC_OFFSET_SECONDS
-    : 0;
-}
-
 void calUpdateRtcCache(bool force = false) {
   unsigned long nowMs = millis();
   if (!rtcAvailable) {
@@ -756,47 +936,128 @@ void calUpdateRtcCache(bool force = false) {
 }
 
 bool calPublishSample() {
-  uint32_t utcEpoch = calRunId +
-    ((millis() - calRunStartedMs) / 1000UL);
-  int length = snprintf(
-    calLatestRecord, sizeof(calLatestRecord),
-    "v1,%lu,%u,%lu,%u,%s,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",
-    static_cast<unsigned long>(calRunId), calSampleId,
-    static_cast<unsigned long>(utcEpoch), calRoomPhase == 0 ? 1 : 0,
-    calCurrentTarget.code, calCurrentTarget.rgbw.red,
-    calCurrentTarget.rgbw.green, calCurrentTarget.rgbw.blue,
-    calCurrentTarget.rgbw.white, calShortReading.red,
-    calShortReading.green, calShortReading.blue, calShortReading.clear,
-    calLongReading.red, calLongReading.green, calLongReading.blue,
-    calLongReading.clear, calShortSaturated ? 1 : 0,
-    calLongSaturated ? 1 : 0
-  );
-  if (length < 0 || static_cast<size_t>(length) >= sizeof(calLatestRecord) ||
-      length > 255) {
-    calAbort("ABORTED_RECORD_TOO_LONG");
+  if (!mqtt.isConnected()) {
+    calAbort("ABORTED_MEASUREMENT_PUBLISH_FAILED");
     return false;
   }
-  if (!mqtt.isConnected() || !calibrationSampleSensor.setValue(calLatestRecord)) {
-    calAbort("ABORTED_SAMPLE_PUBLISH_FAILED");
+
+  bool published = true;
+  published = calibrationPhaseSensor.setValue(calPhaseState) && published;
+  published = calibrationTargetKindSensor.setValue(
+    calCurrentTarget.code
+  ) && published;
+  published = calibrationTargetPowerSensor.setState(
+    !calCurrentTarget.lampOff, true
+  ) && published;
+  published = calibrationTargetRedSensor.setValue(
+    calCurrentTarget.rgbw.red, true
+  ) && published;
+  published = calibrationTargetGreenSensor.setValue(
+    calCurrentTarget.rgbw.green, true
+  ) && published;
+  published = calibrationTargetBlueSensor.setValue(
+    calCurrentTarget.rgbw.blue, true
+  ) && published;
+  published = calibrationTargetWhiteSensor.setValue(
+    calCurrentTarget.rgbw.white, true
+  ) && published;
+  published = calibrationShortRedSensor.setValue(
+    calShortReading.red, true
+  ) && published;
+  published = calibrationShortGreenSensor.setValue(
+    calShortReading.green, true
+  ) && published;
+  published = calibrationShortBlueSensor.setValue(
+    calShortReading.blue, true
+  ) && published;
+  published = calibrationShortClearSensor.setValue(
+    calShortReading.clear, true
+  ) && published;
+  published = calibrationLongRedSensor.setValue(
+    calLongReading.red, true
+  ) && published;
+  published = calibrationLongGreenSensor.setValue(
+    calLongReading.green, true
+  ) && published;
+  published = calibrationLongBlueSensor.setValue(
+    calLongReading.blue, true
+  ) && published;
+  published = calibrationLongClearSensor.setValue(
+    calLongReading.clear, true
+  ) && published;
+  published = calibrationShortSaturatedSensor.setState(
+    calShortSaturated, true
+  ) && published;
+  published = calibrationLongSaturatedSensor.setState(
+    calLongSaturated, true
+  ) && published;
+
+  uint32_t nextSequence = calMeasurementSequence + 1;
+  if (!published ||
+      !calibrationMeasurementSequenceSensor.setValue(nextSequence, true)) {
+    calAbort("ABORTED_MEASUREMENT_PUBLISH_FAILED");
     return false;
   }
+  calMeasurementSequence = nextSequence;
+
   if (Serial) {
-    Serial.print(F("CAL_SAMPLE,"));
-    Serial.println(calLatestRecord);
+    Serial.print(F("CAL_MEASUREMENT,sequence="));
+    Serial.print(calMeasurementSequence);
+    Serial.print(F(",phase="));
+    Serial.print(calPhaseState);
+    Serial.print(F(",kind="));
+    Serial.print(calCurrentTarget.code);
+    Serial.print(F(",power="));
+    Serial.print(calCurrentTarget.lampOff ? F("OFF") : F("ON"));
+    Serial.print(F(",target="));
+    Serial.print(calCurrentTarget.rgbw.red);
+    Serial.print(',');
+    Serial.print(calCurrentTarget.rgbw.green);
+    Serial.print(',');
+    Serial.print(calCurrentTarget.rgbw.blue);
+    Serial.print(',');
+    Serial.print(calCurrentTarget.rgbw.white);
+    Serial.print(F(",short="));
+    Serial.print(calShortReading.red);
+    Serial.print(',');
+    Serial.print(calShortReading.green);
+    Serial.print(',');
+    Serial.print(calShortReading.blue);
+    Serial.print(',');
+    Serial.print(calShortReading.clear);
+    Serial.print(F(",long="));
+    Serial.print(calLongReading.red);
+    Serial.print(',');
+    Serial.print(calLongReading.green);
+    Serial.print(',');
+    Serial.print(calLongReading.blue);
+    Serial.print(',');
+    Serial.print(calLongReading.clear);
+    Serial.print(F(",saturated="));
+    Serial.print(calShortSaturated ? F("1") : F("0"));
+    Serial.print(',');
+    Serial.println(calLongSaturated ? F("1") : F("0"));
   }
-  calSampleId++;
   return true;
+}
+
+void calSetRoomRequestState(const char* state) {
+  calRoomRequestState = state;
+  calPendingPublish = true;
 }
 
 void calBeginRoomRequest(bool requested) {
   calRoomRequested = requested;
   calRequestAckSequence = calAckSequence;
   calRoomRequestStartedMs = millis();
+  calSetRoomRequestState(requested ? "REQUEST_ON" : "REQUEST_OFF");
   calState = CAL_WAIT_ROOM_ACK;
   calSetStatus(requested ? "WAITING_ROOM_ON_ACK" : "WAITING_ROOM_OFF_ACK");
 }
 
 void calBeginPhase() {
+  calSetRoomRequestState("IDLE");
+  calPhaseState = calRoomPhase == 0 ? "ROOM_ON" : "ROOM_OFF";
   calProfileIndex = 0;
   calState = CAL_PREPARE_TARGET;
   calSetStatus(calRoomPhase == 0
@@ -816,14 +1077,8 @@ void calStartRun() {
     calSetStatus("START_REJECTED_TCS_INTERRUPT");
     return;
   }
-  calRunId = calCurrentUtcEpoch();
-  if (calRunId == 0) {
-    calSetStatus("START_REJECTED_RTC");
-    return;
-  }
-  calSampleId = 0;
-  calRunStartedMs = millis();
   calRoomPhase = 0;
+  calPhaseState = "IDLE";
   calActive = true;
   calPendingPublish = true;
   calBeginRoomRequest(true);
@@ -832,6 +1087,8 @@ void calStartRun() {
 void calFinishRun() {
   calForceLampOff();
   calRoomRequested = false;
+  calSetRoomRequestState("IDLE");
+  calPhaseState = "IDLE";
   calActive = false;
   calState = CAL_IDLE;
   calRestoreTcsDefault();
@@ -842,23 +1099,20 @@ bool calPublishStates(bool force) {
   if (!mqtt.isConnected()) {
     return false;
   }
-  char timeText[24] = "UNAVAILABLE";
-  if (calHasRtcTime) {
-    snprintf(timeText, sizeof(timeText), "%04u-%02u-%02u %02u:%02u:%02u",
-             calLatestRtcTime.year(), calLatestRtcTime.month(),
-             calLatestRtcTime.day(), calLatestRtcTime.hour(),
-             calLatestRtcTime.minute(), calLatestRtcTime.second());
-  }
   bool published = true;
   published = calibrationRtcStatusSensor.setValue(rtcStatus) && published;
-  published = calibrationRtcTimeSensor.setValue(timeText) && published;
   published = calibrationTcsAvailableSensor.setState(
     tcsHardwareInterruptHealthy(), force) && published;
   published = calibrationArmSwitch.setState(calArmEntityState(), force) && published;
   published = calibrationActiveSensor.setState(calActive, force) && published;
   published = calibrationStatusSensor.setValue(calStatus) && published;
-  published = calibrationRoomRequestSensor.setState(calRoomRequested, force) && published;
-  published = calibrationRoomAckSwitch.setState(calRoomAcknowledged, force) && published;
+  published = calibrationRoomRequestSensor.setValue(
+    calRoomRequestState
+  ) && published;
+  published = calibrationRoomAckSwitch.setState(
+    calRoomAcknowledged, force
+  ) && published;
+  published = calibrationPhaseSensor.setValue(calPhaseState) && published;
   bool freshTcsReading = hasTcsReading && tcsAvailable &&
     millis() - latestTcsReadingMs < TCS_STALE_TIMEOUT_MS;
   if (freshTcsReading) {
@@ -882,7 +1136,100 @@ void calUpdatePublish() {
     calLastPublishMs = nowMs;
   }
 }
+bool calWaterLevelUnknown() {
+  return !liquidInterruptAvailable || !hasLiquidReading ||
+    latestRawFrequencyHz < PUMP_SENSOR_MIN_SIGNAL_HZ ||
+    !latestClassification.withinTolerance;
+}
 
+bool calLiveTcsReady() {
+  return calState == CAL_IDLE && !calActive &&
+    tcsAvailable && tcsInterruptAvailable && hasTcsReading &&
+    millis() - latestTcsReadingMs < TCS_STALE_TIMEOUT_MS &&
+    tcsReadingSequence != calibrationLiveResumeSequence;
+}
+
+void calUpdateEnvironmentMonitoring() {
+  if (!mqtt.isConnected()) {
+    return;
+  }
+
+  unsigned long nowMs = millis();
+  bool waterUnknown = calWaterLevelUnknown();
+  if (calHasPublishedWaterLevel &&
+      !calLastPublishedWaterLevelUnknown && waterUnknown) {
+    if (waterLevelSensor.setValue("UNKNOWN")) {
+      calLastPublishedWaterLevelUnknown = true;
+    }
+  }
+
+  if (!calEnvironmentPublishPending &&
+      nowMs - calLastEnvironmentPublishMs < CAL_MONITOR_PUBLISH_INTERVAL_MS) {
+    return;
+  }
+
+  bool published = waterLevelSensor.setValue(
+    waterUnknown ? "UNKNOWN" : latestClassification.name
+  );
+  if (hasSht45Reading && sht45Available) {
+    published = airTemperatureSensor.setValue(
+      latestAirTemperatureC, true
+    ) && published;
+    published = airHumiditySensor.setValue(
+      latestAirHumidityPercent, true
+    ) && published;
+  }
+  if (hasNtcReading && !ntcFault) {
+    published = waterTemperatureCSensor.setValue(
+      latestWaterTemperatureC, true
+    ) && published;
+  }
+
+  if (published) {
+    calEnvironmentPublishPending = false;
+    calLastEnvironmentPublishMs = nowMs;
+    calHasPublishedWaterLevel = true;
+    calLastPublishedWaterLevelUnknown = waterUnknown;
+  }
+}
+
+void calUpdateLiveTcsMonitoring() {
+  if (calObservedLiveResumeSequence != calibrationLiveResumeSequence) {
+    calObservedLiveResumeSequence = calibrationLiveResumeSequence;
+    calLivePublishPending = true;
+  }
+  if (!mqtt.isConnected() || !calLiveTcsReady()) {
+    return;
+  }
+
+  unsigned long nowMs = millis();
+  if (!calLivePublishPending &&
+      nowMs - calLastLivePublishMs < CAL_MONITOR_PUBLISH_INTERVAL_MS) {
+    return;
+  }
+
+  bool published = calibrationLiveRedSensor.setValue(
+    latestTcsReading.red, true
+  );
+  published = calibrationLiveGreenSensor.setValue(
+    latestTcsReading.green, true
+  ) && published;
+  published = calibrationLiveBlueSensor.setValue(
+    latestTcsReading.blue, true
+  ) && published;
+  published = calibrationLiveClearSensor.setValue(
+    latestTcsReading.clear, true
+  ) && published;
+  if (published) {
+    calLivePublishPending = false;
+    calLastLivePublishMs = nowMs;
+  }
+}
+
+void calUpdateMonitoringPublish() {
+  calUpdateEnvironmentMonitoring();
+  calUpdateLiveTcsMonitoring();
+}
 void calUpdateSchedule() {
   if (!calArmed || calActive || calState != CAL_IDLE ||
       !rtcAvailable || ntpSyncState != NTP_SYNCED) {
@@ -1005,10 +1352,13 @@ void calUpdateStateMachine() {
     }
     case CAL_ARM_WHITE:
       if (calSendIrWhenReady(IR_COMMAND_COLOR_WHITE, "WHITE_ARM_ANCHOR")) {
-        calArmBaselineSequence = tcsReadingSequence;
-        calArmVerificationStartedMs = millis();
-        calState = CAL_ARM_WAIT_WHITE;
-        calSetStatus("ARMING_WAIT_WHITE_SAMPLE");
+        calArmWhiteSendCount++;
+        if (calArmWhiteSendCount >= 2) {
+          calArmBaselineSequence = tcsReadingSequence;
+          calArmVerificationStartedMs = millis();
+          calState = CAL_ARM_WAIT_WHITE;
+          calSetStatus("ARMING_WAIT_WHITE_SAMPLE");
+        }
       }
       return;
     case CAL_ARM_WAIT_WHITE:
@@ -1051,7 +1401,11 @@ void calUpdateStateMachine() {
       if (nowMs - calRoomRequestStartedMs >= CAL_ACK_TIMEOUT_MS) {
         if (calRoomPhase == 0) {
           calRoomPhase = 1;
-          calBeginRoomRequest(false);
+          calPhaseState = "IDLE";
+          calSetRoomRequestState("IDLE");
+          calStateEnteredMs = nowMs;
+          calState = CAL_RELEASE_ROOM_REQUEST;
+          calSetStatus("ROOM_ON_SKIPPED_RELEASING_REQUEST");
         } else {
           calFinishRun();
           calSetStatus("COMPLETE_ROOM_OFF_SKIPPED");
@@ -1063,13 +1417,19 @@ void calUpdateStateMachine() {
         calBeginPhase();
       }
       return;
+    case CAL_RELEASE_ROOM_REQUEST:
+      if (!calPendingPublish &&
+          nowMs - calStateEnteredMs >= IR_COMMAND_MIN_INTERVAL_MS) {
+        calBeginRoomRequest(false);
+      }
+      return;
     case CAL_PREPARE_TARGET:
       if (calProfileIndex >= CAL_PROFILE_SAMPLE_COUNT) {
         calState = CAL_END_PHASE;
         return;
       }
       calCurrentTarget = calProfileTarget(calProfileIndex);
-      calPresetSent = false;
+      calPresetSendCount = 0;
       calState = CAL_APPLY_TARGET;
       return;
     case CAL_APPLY_TARGET:
@@ -1078,11 +1438,16 @@ void calUpdateStateMachine() {
         calState = CAL_SETTLE_TARGET;
       }
       return;
-    case CAL_SETTLE_TARGET:
-      if (nowMs - calStateEnteredMs >= CAL_TARGET_SETTLE_MS) {
+    case CAL_SETTLE_TARGET: {
+      unsigned long settleMs =
+        calCurrentTarget.presetCommandIndex < IR_COMMAND_COUNT
+          ? CAL_PRESET_TARGET_SETTLE_MS
+          : CAL_RELATIVE_TARGET_SETTLE_MS;
+      if (nowMs - calStateEnteredMs >= settleMs) {
         calStartExposure(false);
       }
       return;
+    }
     case CAL_MEASURE_EXPOSURE:
       if (!calUpdateExposure()) {
         return;
@@ -1105,6 +1470,7 @@ void calUpdateStateMachine() {
       }
       if (calRoomPhase == 0) {
         calRoomPhase = 1;
+        calPhaseState = "IDLE";
         calBeginRoomRequest(false);
       } else {
         calFinishRun();
@@ -1138,4 +1504,5 @@ void updateCalibrationRunner() {
   calUpdateSchedule();
   calUpdateStateMachine();
   calUpdatePublish();
+  calUpdateMonitoringPublish();
 }

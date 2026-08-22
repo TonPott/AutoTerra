@@ -1,0 +1,32 @@
+{
+  "commits": 2401,
+  "samples": 2388,
+  "runs": 6,
+  "skipped": {
+    "identity": 0,
+    "baseline": 1,
+    "saturated": 0,
+    "off": 12
+  },
+  "residual_scale": [
+    271.26694259188446,
+    303.00290710435877,
+    396.0670978584912,
+    2187.5275471159425
+  ],
+  "normalized_residual_p50": 0.27271471232434275,
+  "normalized_residual_p95": 2.55008367607229,
+  "normalized_residual_p99": 4.570483463937161,
+  "match_threshold": 2.55008367607229,
+  "mismatch_threshold": 4.570483463937161,
+  "minimum_expected_norm": 1.0,
+  "baseline_clear_range": [
+    1.0,
+    460.0
+  ],
+  "fingerprint": "d7f17fd47dfc7708ea3a2bf347e61e3197af8e4711a44ca24239e63a5539e999",
+  "holdout_check": {
+    "count": 64,
+    "training_overlap": 0
+  }
+}

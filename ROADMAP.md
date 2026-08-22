@@ -48,6 +48,8 @@ Open implementation tasks:
 - Persist the User Preset RGBW table in the config blob.
 - Ensure schedule and fade logic resolve User Presets through the stored RGBW model.
 - Continue persistent User Presets, fade restart recovery, and time fallback in planned System Test 18; Test 17 is the reduced local-schedule monitor.
+- Reproduce the TCS/RGBW model through `analysis/tcs-rgbw-model`, then validate it with System Test 19 before making any production estimator decision.
+- Keep System Test 20 blocked until Test 18 exists and Test 19 passes; Test 20 is a shadow-only observer and must never send corrective IR.
 
 ## Hardware validation tasks
 
@@ -80,6 +82,11 @@ Open implementation tasks:
   only republish HA state and never repeat IR commands.
 - Validate Test 17 power-state discovery through both the TCS direction path and
   the deterministic POWER-SUN fallback, including OFF as the requested target.
+- Run System Test 19 across ROOM_ON and ROOM_OFF conditions. Require 160
+  contiguous commits, zero negative-candidate false MATCH results, and the
+  documented estimate coverage/accuracy gates.
+- Treat optional HA room/outside/window/roller context as confidence metadata
+  only; disconnecting HA must not change local model output or lamp control.
 
 ## Validated findings
 
@@ -259,14 +266,12 @@ Open implementation tasks:
 ## Out of scope for v1
 
 - Custom MQTT payload architecture.
-- Run cumulative Test 16 `sketches/system-tests/16_ha-tcs-rgbw-calibration` across
-  daylight, room-light, and weather conditions. Export its timestamped dual-
-  exposure RGBC records together with external HA histories, then evaluate
-  whether a robust lamp RGBW estimator is practical. The full Test 15 runtime
-  remains active, while only the ten calibration entities, retained Lux sensor,
-  and Sketch Identity are exposed in HA (12 entities total).
-  Keep the v1 Clear-channel on/off requirement unchanged until the collected
-  data supports a broader model.
+- Test 16r10 has collected 2388 usable baseline-corrected points across six
+  independent runs for the first local quadratic forward model. Validate that
+  model with Test 19 holdout data before accepting any RGBW estimator behavior.
+- Keep the v1 Clear-channel on/off requirement unchanged until Test 19 and the
+  later Test-20 observer establish adequate false-match, confidence, and
+  cross-condition behavior.
 - Automatic fan restart attempts.
 - NeoPixel alert display.
 - AVR or Arduino Mega compatibility.

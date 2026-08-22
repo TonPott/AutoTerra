@@ -38,9 +38,11 @@ real hardware and any findings have been copied into the next sketch.
 13. `13_ha-light-runtime` - complete manual IR command map, buffered sending, spacing, and diagnostics.
 14. `14_ha-light-fade` - RGBW state model, relative-channel behavior, and local fades.
 15. `15_ha-light-modes` - MANUAL, STANDALONE, HA_SCHEDULE, and manual override behavior.
-16. `16_ha-tcs-rgbw-calibration` - cumulative Test 15 runtime plus autonomous dual-exposure RGBW/TCS data collection.
+16. `16_ha-tcs-rgbw-calibration` - cumulative Test 15 runtime plus autonomous dual-exposure RGBW/TCS data collection with HA-timestamped measurement entities.
 17. `17_ha-local-schedule-monitor` - reduced offline-capable dual-alarm light schedule plus essential sensor and I2C monitoring.
 18. `18_ha-light-recovery` - persistent User Preset model, fade restart recovery, and time fallback.
+19. `19_ha-tcs-rgbw-model-challenge` - active holdout validation of the local TCS/RGBW forward model.
+20. `20_ha-light-model-observer` - planned shadow-only model observer on the accepted Test-18 runtime.
 
 Each light stage remains separate. Test 15 was started only after the Test 14
 RGBW model, fade timing, terminal power handling, queue behavior, and retained
@@ -82,11 +84,15 @@ hardware functions had passed on the real lamp.
   HA_SCHEDULE modes, configurable DS3231 events, static and dynamic targets,
   manual override, reconnect behavior, and retained Test 14 functions passed
   on hardware.
-- Test 16 `16_ha-tcs-rgbw-calibration` now exposes exactly 12 entities: ten
-  calibration controls/data entities, Lux, and Sketch Identity.
+- Test 16 `16_ha-tcs-rgbw-calibration` revision 16r10 exposes exactly 36 entities:
+  controls, runner state, separate target and dual-exposure RGBC values, Lux,
+  Sketch Identity, and a monotonic Measurement Sequence published last.
 - Current gate: validate reduced Test 17 `17_ha-local-schedule-monitor` with
   offline RTC scheduling, exactly 25 entities, immediate v3 persistence, per-device
   I2C diagnostics, power-probe fallback, MQTT recovery, and OTA reachability.
+- Independent model gate: Test 19 revision 19r3 `19_ha-tcs-rgbw-model-challenge` compiles
+  with 59 entities and awaits the 160-point hardware challenge. Test 20 remains
+  blocked until Tests 18 and 19 are accepted.
 
 All captured lamp commands use NEC address `0x04` and repeats `0`. The full
 command table is documented in the Test 13 README.
@@ -115,8 +121,11 @@ the default.
 | `13_ha-light-runtime` | 51 | Explicit 51; removes six older test entities and adds seven IR entities |
 | `14_ha-light-fade` | 62 | Explicit 62; adds eleven RGBW/fade test entities |
 | `15_ha-light-modes` | 68 | Explicit 68; removes seven raw fade controls and adds thirteen schedule entities |
-| `16_ha-tcs-rgbw-calibration` | 12 | Explicit 12; old Test 15 objects are constructed before HAMqtt and remain unregistered |
+| `16_ha-tcs-rgbw-calibration` | 36 | Explicit 36; separate calibration fields, eight 60-second monitoring values, and Measurement Sequence commit marker |
 | `17_ha-local-schedule-monitor` | 25 | Explicit 25; separate reduced monitoring and local-schedule device |
+| `18_ha-light-recovery` | TBD | Must be counted when the reserved test is implemented |
+| `19_ha-tcs-rgbw-model-challenge` | 59 | Explicit 59; Test-16 interface plus 23 context/model diagnostics |
+| `20_ha-light-model-observer` | Test 18 + 17 | Planned only after Tests 18 and 19 are accepted |
 
 ## Test 16 calibration
 
@@ -128,13 +137,39 @@ manual IR transport pause so the runner owns the lamp and TCS acquisition.
 
 The test publishes as the separate HA device
 `autoterra_tcs_rgbw_calibration`; it does not reuse the cumulative test
-device's unique ID. The old Test 15 objects remain internal and unregistered;
-the previous Lux sensor and Sketch Identity are registered alongside the ten calibration entities.
+device's unique ID. The old Test 15 objects remain internal and unregistered.
+Revision 16r10 registers 36 focused entities and publishes each accepted
+measurement as separate HA state updates; `Calibration Measurement Sequence` is
+published last as the join/commit marker. Eight independent monitoring entities
+add live 154 ms RGBC plus air temperature, humidity, water temperature, and water
+level every 60 seconds. They use HA timestamps and never advance Measurement
+Sequence. No packed Sample Record entity or firmware timestamp is used.
 
 The results decide whether full RGBW inference is practical; they do not change
 the accepted v1 Clear-channel on/off requirement by themselves. Persistent
 User Presets, fade recovery, and time fallback move to cumulative Test 18.
 
+## Tests 19 and 20: RGBW model validation
+
+`19_ha-tcs-rgbw-model-challenge` consumes the generated quadratic forward
+model from `analysis/tcs-rgbw-model` and validates it against 160 holdout points
+per complete run. Expected-state verification is primary; the full 11^4 RGBW
+search is diagnostic and runs in 2 ms loop slices. Optional Home Assistant room,
+outside-light, window, and roller context changes confidence only. Model results
+never issue corrective IR.
+
+Test 19 retains the 36 focused Test-16 entities and adds exactly 23 model/context
+entities for a total capacity of 59. The current generated model was trained from
+2388 usable points across six independent Test-16 runs. Hardware acceptance
+requires zero false MATCH results for deterministic wrong candidates and the
+accuracy/coverage gates in the Test-19 README.
+
+`20_ha-light-model-observer` remains deliberately unimplemented until the
+reserved Test 18 runtime exists and Test 19 passes. It will add exactly 17
+shadow-only entities to Test 18, observe static presets, relative changes, and
+fade endpoints, keep dynamic programs unsupported, and never correct the lamp.
+The latest confirmed physical-OFF baseline will age from FRESH through AGED to
+STALE; stale baseline prevents blind estimates rather than inventing certainty.
+
 The entity count and constructor capacity must be reviewed whenever a later
 stage adds or removes entities.
-

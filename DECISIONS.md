@@ -535,6 +535,6 @@ so modeling them as local fades would create false state certainty.
 Consequences:
 
 Production mode entry leaves the current lamp state unchanged until the next
-stand-alone alarm. Test 16 remains responsible for persistent User Preset RGBW
+stand-alone alarm. Test 18 remains responsible for persistent User Preset RGBW
 models, fade restart recovery, and time fallback. A schedule action is rejected
 without IR when the state required by that target is unknown.

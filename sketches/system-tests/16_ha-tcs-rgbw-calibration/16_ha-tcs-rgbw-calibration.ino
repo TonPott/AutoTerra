@@ -28,6 +28,7 @@ constexpr uint8_t PIN_LIQUID_SENSOR = A1;
 constexpr uint8_t PIN_TCS_LED = 4;
 constexpr uint8_t PIN_TCS_INT = A7;
 constexpr uint8_t PIN_RTC_INT = 2;
+constexpr uint8_t PIN_RTC_32KHZ = 8;
 constexpr uint8_t PIN_IR_SEND = 3;
 constexpr uint8_t PIN_FAN_PWM = 6;
 constexpr uint8_t PIN_FAN1_TACH = 9;
@@ -42,6 +43,8 @@ constexpr uint8_t TCS_COMMAND_CLEAR_INTERRUPT = 0x66;
 
 constexpr unsigned long LIQUID_MEASUREMENT_WINDOW_MS = 2000UL;
 constexpr unsigned long SENSOR_PUBLISH_INTERVAL_MS = 10000UL;
+constexpr unsigned long CAL_MONITOR_PUBLISH_INTERVAL_MS = 60000UL;
+constexpr uint16_t CAL_MONITOR_ENTITY_EXPIRE_SECONDS = 150;
 constexpr unsigned long SHT45_MEASUREMENT_INTERVAL_MS = 30000UL;
 constexpr unsigned long SHT45_PUBLISH_INTERVAL_MS = 60000UL;
 constexpr unsigned long SHT45_RETRY_INTERVAL_MS = 30000UL;
@@ -68,13 +71,13 @@ constexpr uint16_t NTC_ENTITY_EXPIRE_SECONDS = 150;
 constexpr uint8_t NTC_ADC_RESOLUTION_BITS = 10;
 constexpr uint16_t NTC_ADC_MAX_COUNT = 1023;
 constexpr uint16_t NTC_RAIL_FAULT_COUNT = 5;
-constexpr uint8_t HA_ENTITY_COUNT = 12;
+constexpr uint8_t HA_ENTITY_COUNT = 36;
 constexpr const char* CALIBRATION_HA_UNIQUE_ID =
   "autoterra_tcs_rgbw_calibration";
 constexpr const char* CALIBRATION_HA_DEVICE_NAME =
   "AutoTerra TCS RGBW Calibration";
 constexpr const char* SKETCH_IDENTITY =
-  "16_ha-tcs-rgbw-calibration.ino - 16r6";
+  "16_ha-tcs-rgbw-calibration.ino - 16r10";
 constexpr unsigned long FAN_RPM_INTERVAL_MS = 2000UL;
 constexpr unsigned long FAN_SPINUP_GRACE_MS = 5000UL;
 constexpr uint16_t FAN_RPM_FAULT_THRESHOLD = 100;
@@ -98,6 +101,28 @@ constexpr float PUMP_SENSOR_MIN_SIGNAL_HZ = 1.0f;
 constexpr unsigned long PUMP_UNCLASSIFIED_GRACE_MS =
   3UL * LIQUID_MEASUREMENT_WINDOW_MS;
 constexpr uint8_t SHT45_ADDRESS = SHT45_I2C_ADDR_44;
+constexpr uint32_t WATCHDOG_BREADCRUMB_MAGIC = 0xA57E0000UL;
+
+enum LoopPhase : uint8_t {
+  LOOP_PHASE_IDLE = 0,
+  LOOP_PHASE_SETUP,
+  LOOP_PHASE_WIFI,
+  LOOP_PHASE_OTA,
+  LOOP_PHASE_MQTT,
+  LOOP_PHASE_I2C,
+  LOOP_PHASE_SENSORS,
+  LOOP_PHASE_RTC,
+  LOOP_PHASE_CALIBRATION,
+  LOOP_PHASE_PUBLISH
+};
+
+struct RetainedLoopPhaseWords {
+  uint32_t word;
+  uint32_t inverseWord;
+};
+
+volatile RetainedLoopPhaseWords retainedLoopPhaseWords
+  __attribute__((section(".noinit")));
 
 struct FanCurvePoint {
   float input;
@@ -314,6 +339,8 @@ struct RgbwState {
   uint8_t white;
 };
 
+struct CalTarget;
+
 constexpr IrCommandDefinition IR_COMMANDS[] = {
   {"POWER_TOGGLE", 0x40},
   {"START_PAUSE", 0x44},
@@ -439,10 +466,8 @@ WiFiClient wifiClient;
 WiFiUDP ntpUdp;
 HADevice device(CALIBRATION_HA_UNIQUE_ID);
 
-// Test 15 keeps using these objects internally. A null unique ID suppresses
-// state publication. They are constructed before HAMqtt so ArduinoHA does not
-// register or traverse them during connection and message handling.
-HASensor waterLevelSensor(nullptr);
+// Most Test 15 entities stay internal through null IDs. The four selected
+// environmental monitoring entities are registered explicitly after HAMqtt.
 HASensorNumber waterLevelMmSensor(nullptr, HABaseDeviceType::PrecisionP1);
 HABinarySensor waterLevelValidSensor(nullptr);
 HASensorNumber lightRedPercentSensor(nullptr, HABaseDeviceType::PrecisionP1);
@@ -456,11 +481,11 @@ HASensor lampExpectedStateSensor(nullptr);
 HASensor lampActualStateSensor(nullptr);
 HASensorNumber lightColorTemperatureSensor(nullptr);
 HABinarySensor lightSensorAvailableSensor(nullptr);
-HASensorNumber airTemperatureSensor(nullptr, HABaseDeviceType::PrecisionP1);
-HASensorNumber airHumiditySensor(nullptr, HABaseDeviceType::PrecisionP1);
+
+
 HABinarySensor sht45AvailableSensor(nullptr);
 HASensor sht45StatusSensor(nullptr);
-HASensorNumber waterTemperatureCSensor(nullptr, HABaseDeviceType::PrecisionP1);
+
 HASensorNumber waterTemperatureFSensor(nullptr, HABaseDeviceType::PrecisionP1);
 HASensorNumber waterTemperatureKSensor(nullptr, HABaseDeviceType::PrecisionP1);
 HABinarySensor waterTempFaultSensor(nullptr);
@@ -512,18 +537,50 @@ HASensor lightScheduleStatusSensor(nullptr);
 HABinarySensor lightManualOverrideSensor(nullptr);
 
 HAMqtt mqtt(wifiClient, device, HA_ENTITY_COUNT);
+HASensor waterLevelSensor("monitor_water_level");
+HASensorNumber airTemperatureSensor(
+  "monitor_air_temperature", HABaseDeviceType::PrecisionP1
+);
+HASensorNumber airHumiditySensor(
+  "monitor_air_humidity", HABaseDeviceType::PrecisionP1
+);
+HASensorNumber waterTemperatureCSensor(
+  "monitor_water_temperature_c", HABaseDeviceType::PrecisionP1
+);
 HASensor calibrationRtcStatusSensor("cal_rtc_status");
-HASensor calibrationRtcTimeSensor("cal_rtc_time");
+
 HABinarySensor calibrationTcsAvailableSensor("cal_tcs_available");
 HASwitch calibrationArmSwitch("cal_arm");
 HAButton calibrationStartButton("cal_start_now");
 HABinarySensor calibrationActiveSensor("cal_active");
 HASensor calibrationStatusSensor("cal_status");
-HABinarySensor calibrationRoomRequestSensor("cal_room_light_request");
+HASensor calibrationRoomRequestSensor("cal_room_light_request_state");
 HASwitch calibrationRoomAckSwitch("cal_room_light_ack");
-HASensor calibrationSampleSensor("cal_sample_record");
+
 HASensorNumber lightLuxSensor("light_lux");
 HASensor sketchIdentitySensor("sketch_identity");
+HASensor calibrationPhaseSensor("cal_phase");
+HASensor calibrationTargetKindSensor("cal_target_kind");
+HABinarySensor calibrationTargetPowerSensor("cal_target_power");
+HASensorNumber calibrationTargetRedSensor("cal_target_red");
+HASensorNumber calibrationTargetGreenSensor("cal_target_green");
+HASensorNumber calibrationTargetBlueSensor("cal_target_blue");
+HASensorNumber calibrationTargetWhiteSensor("cal_target_white");
+HASensorNumber calibrationShortRedSensor("cal_short_red");
+HASensorNumber calibrationShortGreenSensor("cal_short_green");
+HASensorNumber calibrationShortBlueSensor("cal_short_blue");
+HASensorNumber calibrationShortClearSensor("cal_short_clear");
+HASensorNumber calibrationLongRedSensor("cal_long_red");
+HASensorNumber calibrationLongGreenSensor("cal_long_green");
+HASensorNumber calibrationLongBlueSensor("cal_long_blue");
+HASensorNumber calibrationLongClearSensor("cal_long_clear");
+HABinarySensor calibrationShortSaturatedSensor("cal_short_saturated");
+HABinarySensor calibrationLongSaturatedSensor("cal_long_saturated");
+HASensorNumber calibrationMeasurementSequenceSensor("cal_measurement_sequence");
+HASensorNumber calibrationLiveRedSensor("cal_live_raw_red");
+HASensorNumber calibrationLiveGreenSensor("cal_live_raw_green");
+HASensorNumber calibrationLiveBlueSensor("cal_live_raw_blue");
+HASensorNumber calibrationLiveClearSensor("cal_live_raw_clear");
 Adafruit_TCS34725 tcs(TCS34725_INTEGRATIONTIME_154MS, TCS34725_GAIN_1X);
 RTC_DS3231 rtc;
 JC_EEPROM at24c32(JC_EEPROM::kbits_32, 1, 32, I2C_ADDRESS_EEPROM);
@@ -657,6 +714,7 @@ uint16_t lampVerificationBaselineClear = 0;
 uint16_t lampVerificationBaselineLux = 0;
 uint32_t tcsReadingSequence = 0;
 uint32_t lastPublishedTcsSequence = 0;
+uint32_t calibrationLiveResumeSequence = 0;
 uint32_t lastObservedTcsHardwareInterruptCount = 0;
 unsigned long latestTcsReadingMs = 0;
 uint8_t ntpPacket[NTP_PACKET_SIZE] = {};
@@ -733,6 +791,69 @@ void updateCalibrationRunner();
 bool calibrationOwnsLight();
 const char* optionalCredential(const char* value) {
   return value != nullptr && strlen(value) > 0 ? value : nullptr;
+}
+
+const char* loopPhaseName(uint8_t phase) {
+  switch (phase) {
+    case LOOP_PHASE_IDLE: return "IDLE";
+    case LOOP_PHASE_SETUP: return "SETUP";
+    case LOOP_PHASE_WIFI: return "WIFI";
+    case LOOP_PHASE_OTA: return "OTA";
+    case LOOP_PHASE_MQTT: return "MQTT";
+    case LOOP_PHASE_I2C: return "I2C";
+    case LOOP_PHASE_SENSORS: return "SENSORS";
+    case LOOP_PHASE_RTC: return "RTC";
+    case LOOP_PHASE_CALIBRATION: return "CALIBRATION";
+    case LOOP_PHASE_PUBLISH: return "PUBLISH";
+    default: return "UNKNOWN";
+  }
+}
+
+void setLoopPhase(LoopPhase phase) {
+  uint8_t value = static_cast<uint8_t>(phase);
+  uint32_t word =
+    WATCHDOG_BREADCRUMB_MAGIC |
+    (static_cast<uint32_t>(value) << 8) |
+    static_cast<uint8_t>(~value);
+  retainedLoopPhaseWords.word = word;
+  retainedLoopPhaseWords.inverseWord = ~word;
+}
+
+const char* decodeResetCause() {
+#if defined(ARDUINO_ARCH_SAMD)
+  uint8_t cause = PM->RCAUSE.reg;
+  if ((cause & PM_RCAUSE_WDT) != 0) return "BOOT_WATCHDOG_RESET";
+  if ((cause & PM_RCAUSE_SYST) != 0) return "BOOT_SYSTEM_RESET";
+  if ((cause & PM_RCAUSE_EXT) != 0) return "BOOT_EXTERNAL_RESET";
+  if ((cause & PM_RCAUSE_BOD33) != 0 ||
+      (cause & PM_RCAUSE_BOD12) != 0) return "BOOT_BROWNOUT_RESET";
+  if ((cause & PM_RCAUSE_POR) != 0) return "BOOT_POWER_ON";
+#endif
+  return "BOOT_RESET";
+}
+
+const char* decodeRetainedLoopPhase(bool watchdogReset) {
+  if (!watchdogReset) {
+    return "NOT_WATCHDOG_RESET";
+  }
+  uint32_t word = retainedLoopPhaseWords.word;
+  uint8_t value = static_cast<uint8_t>((word >> 8) & 0xFF);
+  uint8_t inverse = static_cast<uint8_t>(word & 0xFF);
+  bool valid =
+    retainedLoopPhaseWords.inverseWord == ~word &&
+    (word & 0xFFFF0000UL) == WATCHDOG_BREADCRUMB_MAGIC &&
+    static_cast<uint8_t>(~value) == inverse;
+  return valid ? loopPhaseName(value) : "INVALID_BREADCRUMB";
+}
+
+const char* bootResetCause = "BOOT_RESET";
+const char* bootWatchdogPhase = "NOT_WATCHDOG_RESET";
+
+void captureResetDiagnostics() {
+  bootResetCause = decodeResetCause();
+  bootWatchdogPhase = decodeRetainedLoopPhase(
+    strcmp(bootResetCause, "BOOT_WATCHDOG_RESET") == 0
+  );
 }
 
 void waitForWatchdogSync() {
@@ -871,6 +992,19 @@ bool readI2cRegisters(uint8_t address,
   return true;
 }
 
+bool writeI2cRegisterChecked(uint8_t address,
+                             uint8_t registerAddress,
+                             uint8_t value) {
+  if (!i2cInitialized) {
+    return false;
+  }
+  Wire.beginTransmission(address);
+  if (Wire.write(registerAddress) != 1 || Wire.write(value) != 1) {
+    Wire.endTransmission(true);
+    return false;
+  }
+  return Wire.endTransmission(true) == 0;
+}
 bool readTcsRegister(uint8_t registerAddress, uint8_t& value) {
   return readI2cRegisters(
     I2C_ADDRESS_TCS34725,
@@ -967,6 +1101,14 @@ bool readRtcDateTime(DateTime& value) {
   return true;
 }
 
+bool readRtcLostPowerChecked(bool& lostPower) {
+  uint8_t status = 0;
+  if (!readI2cRegisters(I2C_ADDRESS_RTC, 0x0F, &status, 1)) {
+    return false;
+  }
+  lostPower = (status & 0x80) != 0;
+  return true;
+}
 bool pinSupportsExternalInterrupt(uint8_t pin) {
   EExt_Interrupts extInt = g_APinDescription[pin].ulExtInt;
   return extInt != EXTERNAL_INT_NONE && extInt != EXTERNAL_INT_NMI;
@@ -3369,7 +3511,7 @@ void configureHomeAssistant() {
   device.setName(CALIBRATION_HA_DEVICE_NAME);
   device.setManufacturer(AUTOTERRA_HA_MANUFACTURER);
   device.setModel("Nano 33 IoT Test 16 RGBW calibration");
-  device.setSoftwareVersion("ha-tcs-rgbw-calibration-16r6");
+  device.setSoftwareVersion("ha-tcs-rgbw-calibration-16r10");
 
   configureCalibrationHomeAssistant();
 
@@ -3377,6 +3519,8 @@ void configureHomeAssistant() {
   waterLevelSensor.setName("Water Level");
   waterLevelSensor.setObjectId("terrarium_water_level");
   waterLevelSensor.setIcon("mdi:waves-arrow-up");
+  waterLevelSensor.setForceUpdate(true);
+  waterLevelSensor.setExpireAfter(CAL_MONITOR_ENTITY_EXPIRE_SECONDS);
   waterLevelMmSensor.setName("Water Level Height");
   waterLevelMmSensor.setObjectId("terrarium_water_level_mm");
   waterLevelMmSensor.setUnitOfMeasurement("mm");
@@ -3443,13 +3587,15 @@ void configureHomeAssistant() {
   airTemperatureSensor.setUnitOfMeasurement("\xC2\xB0" "C");
   airTemperatureSensor.setDeviceClass("temperature");
   airTemperatureSensor.setStateClass("measurement");
-  airTemperatureSensor.setExpireAfter(SHT45_ENTITY_EXPIRE_SECONDS);
+  airTemperatureSensor.setForceUpdate(true);
+  airTemperatureSensor.setExpireAfter(CAL_MONITOR_ENTITY_EXPIRE_SECONDS);
   airHumiditySensor.setName("Air Humidity");
   airHumiditySensor.setObjectId("terrarium_air_humidity");
   airHumiditySensor.setUnitOfMeasurement("%");
   airHumiditySensor.setDeviceClass("humidity");
   airHumiditySensor.setStateClass("measurement");
-  airHumiditySensor.setExpireAfter(SHT45_ENTITY_EXPIRE_SECONDS);
+  airHumiditySensor.setForceUpdate(true);
+  airHumiditySensor.setExpireAfter(CAL_MONITOR_ENTITY_EXPIRE_SECONDS);
   sht45AvailableSensor.setName("SHT45 Available");
   sht45AvailableSensor.setObjectId("terrarium_sht45_available");
   sht45AvailableSensor.setIcon("mdi:thermometer-check");
@@ -3463,7 +3609,8 @@ void configureHomeAssistant() {
   waterTemperatureCSensor.setUnitOfMeasurement("\xC2\xB0" "C");
   waterTemperatureCSensor.setDeviceClass("temperature");
   waterTemperatureCSensor.setStateClass("measurement");
-  waterTemperatureCSensor.setExpireAfter(NTC_ENTITY_EXPIRE_SECONDS);
+  waterTemperatureCSensor.setForceUpdate(true);
+  waterTemperatureCSensor.setExpireAfter(CAL_MONITOR_ENTITY_EXPIRE_SECONDS);
   waterTemperatureFSensor.setName("Water Temperature Fahrenheit");
   waterTemperatureFSensor.setObjectId("terrarium_water_temperature_f");
   waterTemperatureFSensor.setUnitOfMeasurement("\xC2\xB0" "F");
@@ -3800,6 +3947,7 @@ void configureTcsSensor() {
     tcsConsecutiveFailures = 0;
     latestTcsReadingMs = millis();
     lastTcsHealthCheckMs = latestTcsReadingMs;
+    calibrationLiveResumeSequence = tcsReadingSequence;
   }
 
   setTcsAvailable(initialized && tcsInterruptAvailable);
@@ -4146,7 +4294,11 @@ void configureRtcForNtp() {
   }
   ntpSyncState = NTP_WAITING_FOR_WIFI;
   lastSyncedUtcEpoch = 0;
-  bool timeInvalid = rtc.lostPower();
+  bool timeInvalid = true;
+  if (!readRtcLostPowerChecked(timeInvalid)) {
+    setRtcAvailable(false, "RTC_STATUS_READ_FAILED");
+    return;
+  }
   if (!timeInvalid && lightMode == LIGHT_MODE_STANDALONE &&
       configureDailyAlarms()) {
     setRtcStatus("WAITING_FOR_ALARMS_NTP_PENDING");
@@ -5129,8 +5281,8 @@ void updateI2cInitialization() {
     mqtt.isConnected() &&
     mqttConnectedSinceMs != 0 &&
     nowMs - mqttConnectedSinceMs >= I2C_AFTER_MQTT_GRACE_MS;
-  if (!networkReady ||
-      nowMs < I2C_STARTUP_GRACE_MS ||
+  bool startupGraceExpired = nowMs >= I2C_STARTUP_GRACE_MS;
+  if ((!networkReady && !startupGraceExpired) ||
       (lastI2cInitAttemptMs != 0 &&
        nowMs - lastI2cInitAttemptMs < I2C_STARTUP_RETRY_MS)) {
     return;
@@ -5142,11 +5294,28 @@ void updateI2cInitialization() {
   }
 
   if (Serial) {
-    Serial.println(F("I2C subsystem initialized after stable OTA/MQTT startup."));
+    Serial.println(F("I2C subsystem initialized after network readiness or 20 s rescue window."));
   }
 }
 
+void configureSafePinStates() {
+  digitalWrite(PIN_IR_SEND, LOW);
+  pinMode(PIN_IR_SEND, OUTPUT);
+  digitalWrite(PIN_TCS_LED, LOW);
+  pinMode(PIN_TCS_LED, OUTPUT);
+  digitalWrite(PIN_FAN_PWM, HIGH);
+  pinMode(PIN_FAN_PWM, OUTPUT);
+  digitalWrite(PIN_PUMP_RELAY, PUMP_RELAY_OFF_LEVEL);
+  pinMode(PIN_PUMP_RELAY, OUTPUT);
+  pinMode(PIN_RTC_32KHZ, INPUT_PULLUP);
+  pinMode(PIN_RTC_INT, INPUT_PULLUP);
+  pinMode(PIN_TCS_INT, INPUT_PULLUP);
+}
+
 void setup() {
+  captureResetDiagnostics();
+  configureSafePinStates();
+  setLoopPhase(LOOP_PHASE_SETUP);
   fanTachInterruptsAvailable = configureFanHardware();
   configurePumpRelay();
 
@@ -5161,6 +5330,10 @@ void setup() {
     Serial.println(F("AutoTerra hardware test 16: TCS RGBW calibration"));
     Serial.print(F("Sketch: "));
     Serial.println(SKETCH_IDENTITY);
+    Serial.print(F("Reset cause: "));
+    Serial.println(bootResetCause);
+    Serial.print(F("Last watchdog phase: "));
+    Serial.println(bootWatchdogPhase);
     Serial.println(F("Target board: Arduino Nano 33 IoT"));
 #ifdef AUTOTERRA_USING_EXAMPLE_CREDENTIALS
     Serial.println(F("WARNING: Using Credentials.example.h fallback. Create local Credentials.h before upload."));
@@ -5183,23 +5356,32 @@ void setup() {
   enableWatchdog();
   feedWatchdog();
   beginWifiAttempt(millis());
+  setLoopPhase(LOOP_PHASE_IDLE);
 }
 
 void loop() {
   feedWatchdog();
 
+  setLoopPhase(LOOP_PHASE_WIFI);
   updateWifi();
+  setLoopPhase(LOOP_PHASE_OTA);
   updateOta();
+  setLoopPhase(LOOP_PHASE_MQTT);
   ensureMqttStarted();
   updateMqtt();
+
+  setLoopPhase(LOOP_PHASE_SENSORS);
   updateLiquidSensor();
   updatePumpSafety();
   updateNtcMeasurement();
   updateFanRpm();
+
+  setLoopPhase(LOOP_PHASE_I2C);
   updateI2cInitialization();
   updateTcsHardwareInterruptHeartbeat();
 
   if (i2cInitialized) {
+    setLoopPhase(LOOP_PHASE_SENSORS);
     if (!calibrationOwnsLight()) {
       updateTcsSensor();
       updateTcsHealth();
@@ -5211,16 +5393,22 @@ void loop() {
       updateLampVerification();
       updateRtcAlarms();
     }
+    setLoopPhase(LOOP_PHASE_RTC);
     updateNtpSync();
+    setLoopPhase(LOOP_PHASE_I2C);
     updateI2cRuntimeRecovery();
   }
 
+  setLoopPhase(LOOP_PHASE_CALIBRATION);
   updateCalibrationRunner();
   if (!calibrationOwnsLight()) {
     updateFade();
     updateIrOutput();
   }
+
+  setLoopPhase(LOOP_PHASE_PUBLISH);
   printPeriodicSerialStatus();
 
+  setLoopPhase(LOOP_PHASE_IDLE);
   feedWatchdog();
 }
