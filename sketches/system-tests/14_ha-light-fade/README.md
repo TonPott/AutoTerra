@@ -1,4 +1,6 @@
 # HA local RGBW fade test
+Compatibility revision 14r3 keeps D11 permanently LOW. Historical pump
+entities and actuation are disabled; PumpSafety moves to System Test 21.
 
 Test 14 keeps every validated Test 13 sensor, actuator, MQTT, OTA, queue, and
 manual IR function. It adds a RAM-only RGBW state model and local fades driven
@@ -32,7 +34,7 @@ remains the field reference.
 
 ## Home Assistant entities
 
-The sketch explicitly allocates 62 ArduinoHA entities: the 51 retained Test 13
+The sketch explicitly allocates 58 ArduinoHA entities: the 51 retained Test 13
 entities plus these 11 Test 14 entities.
 
 | Object ID | Type | Meaning |

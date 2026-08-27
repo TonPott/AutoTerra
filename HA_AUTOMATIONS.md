@@ -92,3 +92,26 @@ Do not create final automations until:
 - firmware entity names are stable,
 - all entities are visible in Home Assistant,
 - basic sensor and control behavior has been tested.
+
+## Pump smart-switch feedback bridge
+
+Home Assistant mirrors the real pump smart-switch output into the controller's
+Pump Smart Switch Feedback entity. The automation is transport feedback only;
+all water safety decisions remain local.
+
+Triggers:
+
+- real smart-switch state change: mirror immediately,
+- Pump Feedback Request Sequence change: wait five seconds, then reassert the
+  current real state even when it did not change,
+- Home Assistant start or controller reconnect: reassert the current real state.
+
+The five-second request response covers the smart switch's observed 2-3 second
+update delay plus automation and MQTT transport. Firmware waits seven seconds.
+Manual changes to the ArduinoHA feedback switch cannot be source-authenticated
+and are treated as deliberate diagnostic injection.
+
+The automation must never decide whether the pump is safe. It only reports the
+real output state. During safe water the firmware accepts external changes as
+actual state. During enforced local cutoff, fresh ON feedback is corrected with
+a bounded OFF pulse sequence.

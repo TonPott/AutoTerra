@@ -77,7 +77,7 @@ constexpr const char* CALIBRATION_HA_UNIQUE_ID =
 constexpr const char* CALIBRATION_HA_DEVICE_NAME =
   "AutoTerra TCS RGBW Calibration";
 constexpr const char* SKETCH_IDENTITY =
-  "16_ha-tcs-rgbw-calibration.ino - 16r10";
+  "16_ha-tcs-rgbw-calibration.ino - 16r11";
 constexpr unsigned long FAN_RPM_INTERVAL_MS = 2000UL;
 constexpr unsigned long FAN_SPINUP_GRACE_MS = 5000UL;
 constexpr uint16_t FAN_RPM_FAULT_THRESHOLD = 100;
@@ -2798,16 +2798,10 @@ bool pumpCutoffLockoutActive(unsigned long nowMs) {
 }
 
 void writePumpRelay(bool on) {
-  digitalWrite(PIN_PUMP_RELAY, on ? PUMP_RELAY_ON_LEVEL : PUMP_RELAY_OFF_LEVEL);
-  if (setBoolIfChanged(pumpActualState, on)) {
-    pendingPumpPublish = true;
-    if (Serial) {
-      Serial.print(F("PUMP,relay="));
-      Serial.println(on ? F("ON") : F("OFF"));
-    }
-  }
+  (void)on;
+  digitalWrite(PIN_PUMP_RELAY, PUMP_RELAY_OFF_LEVEL);
+  pumpActualState = false;
 }
-
 void configurePumpRelay() {
   pinMode(PIN_PUMP_RELAY, OUTPUT);
   digitalWrite(PIN_PUMP_RELAY, PUMP_RELAY_OFF_LEVEL);
@@ -2817,6 +2811,9 @@ void configurePumpRelay() {
 }
 
 void updatePumpSafety() {
+  digitalWrite(PIN_PUMP_RELAY, PUMP_RELAY_OFF_LEVEL);
+  pumpActualState = false;
+  return;
   bool changed = false;
   bool sensorSignalPresent = pumpWaterSignalPresent();
   bool sensorUnavailable = !sensorSignalPresent;
@@ -3511,7 +3508,7 @@ void configureHomeAssistant() {
   device.setName(CALIBRATION_HA_DEVICE_NAME);
   device.setManufacturer(AUTOTERRA_HA_MANUFACTURER);
   device.setModel("Nano 33 IoT Test 16 RGBW calibration");
-  device.setSoftwareVersion("ha-tcs-rgbw-calibration-16r10");
+  device.setSoftwareVersion("ha-tcs-rgbw-calibration-16r11");
 
   configureCalibrationHomeAssistant();
 

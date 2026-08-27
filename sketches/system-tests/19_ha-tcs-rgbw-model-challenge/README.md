@@ -1,7 +1,9 @@
 # Test 19: TCS RGBW model challenge
+Revision 19r5 also keeps D11 permanently LOW; pump actuation remains outside
+this focused model test.
 
-Test 19 revision 19r3 validates a locally executable RGBW forward model against
-lamp states that were not used to train it. It starts from Test 16r10 and keeps
+Test 19 revision 19r5 validates a locally executable RGBW forward model against
+lamp states that were not used to train it. It starts from Test 16r11 and keeps
 its proven WiFi, MQTT, OTA, watchdog, I2C recovery, room-light handshake,
 sensors, actuators, and dual-exposure acquisition.
 
@@ -14,7 +16,7 @@ secondary diagnostics.
 
 - HA unique ID: `autoterra_tcs_rgbw_model_challenge`
 - HA device name: `AutoTerra TCS RGBW Model Challenge`
-- Sketch identity: `19_ha-tcs-rgbw-model-challenge.ino - 19r3`
+- Sketch identity: `19_ha-tcs-rgbw-model-challenge.ino - 19r5`
 - ArduinoHA entities: exactly 59, with explicit `HAMqtt` capacity 59
 - Generated model: see the `RGBW Model Identity` entity and `model-data.h`
 
@@ -43,14 +45,17 @@ channel at or above 62258 counts as `SATURATED`.
 ## Challenge sequence
 
 A run contains two room-light phases and exactly 160 committed challenge
-samples:
+samples. The first phase alternates deterministically for each six-hour RTC
+slot, so successive scheduled runs alternate between ROOM_ON-first and
+ROOM_OFF-first. Each phase:
 
-1. Request and freshly acknowledge ROOM_ON.
-2. Capture an uncommitted dual-exposure physical-OFF baseline.
-3. Evaluate 80 fixed targets.
-4. Switch the terrarium lamp physically OFF.
-5. Request and freshly acknowledge ROOM_OFF.
-6. Capture a new uncommitted OFF baseline and evaluate the same 80 targets.
+1. Requests and freshly acknowledges its room-light state.
+2. Captures an uncommitted dual-exposure physical-OFF baseline.
+3. Evaluates all 80 holdout targets in a deterministic slot- and phase-dependent
+   permutation.
+4. Captures another uncommitted physical-OFF baseline after every eight
+   committed targets.
+5. Switches the terrarium lamp physically OFF before the next phase or cleanup.
 
 Each phase contains:
 
@@ -58,8 +63,15 @@ Each phase contains:
 - 16 weak mixed targets intended to expose low-signal ambiguity;
 - 48 deterministic space-filling mixed RGBW targets.
 
-The complete holdout list is reviewable in `challenge-profile.ino`. These 80
-states must not be added to the training set before Test 19 is accepted.
+The complete holdout list is reviewable in `challenge-profile.ino`. Every
+permutation still contains each target exactly once per phase. These 80 states
+must not be added to the training set before Test 19 is accepted.
+
+A real change of the room-light, window, or roller context during target work
+discards the in-flight measurement, turns only the terrarium lamp OFF, captures
+a new baseline, and retries the same target. It never changes the ceiling light.
+Outside lux is continuous metadata and does not itself restart acquisition.
+Repeated commands with the same discrete state only refresh their timestamps.
 
 Before every challenge target, WHITE is sent twice. The target is then reached
 through relative +/- commands or a direct preset sent twice. IR commands retain
@@ -81,14 +93,18 @@ RGBC vector. Verification states are:
 | `INCONCLUSIVE_AMBIGUOUS` | residual lies between both thresholds |
 | `INCONCLUSIVE_LOW_SIGNAL` | expected optical signal is below the trained floor |
 | `INCONCLUSIVE_BASELINE` | no current phase baseline is available |
+| `INCONCLUSIVE_BASELINE_RANGE` | the current physical-OFF baseline lies outside the range represented by the training data |
 | `SATURATED` | at least one long-exposure channel reached the 95% exclusion limit |
 | `TCS_UNAVAILABLE` | no valid TCS evaluation is possible |
 | `UNSUPPORTED` | reserved for states the model cannot represent |
 
-The diagnostic estimate searches all 11^4 = 14641 RGBW states. Search work is
-limited to at most 2 ms per loop pass, so WiFi, OTA, MQTT, sensor acquisition,
-and the watchdog continue to be serviced. Candidate margin and fit residual
-produce a 0-100% confidence value.
+The diagnostic estimate searches all 11^4 = 14641 RGBW states. Candidate
+ranking compares squared residuals and calculates square roots only for the
+winning pair, which is mathematically equivalent to the previous ranking but
+substantially cheaper on the Cortex-M0+. Search work is limited to at most
+50 ms per loop pass, comfortably inside the original two-second OTA/MQTT
+service requirement. Candidate margin and fit residual produce a 0-100%
+confidence value.
 
 Power OFF and powered-on RGBW `0,0,0,0` remain distinct. The challenge does not
 claim a channel estimate when acquisition is unavailable, saturated, or lacks a
@@ -329,7 +345,7 @@ below.
 | `RGBW Baseline Status` | `FRESH` | The physical-OFF baseline exists for the current `ROOM_ON` or `ROOM_OFF` phase and its Clear value lies inside the trained baseline range. | Normal model evaluation. |
 | `RGBW Baseline Status` | `MISSING` | No phase baseline is currently valid, for example before capture or after completion/abort invalidated it. | The next evaluation is `INCONCLUSIVE_BASELINE`; normal phase startup captures a baseline first. |
 | `RGBW Baseline Status` | `PHASE_MISMATCH` | A baseline exists, but it belongs to the other room-light phase. | The evaluation is `INCONCLUSIVE_BASELINE`; no cross-phase baseline is used. |
-| `RGBW Baseline Status` | `OUTSIDE_TRAINING_RANGE` | A same-phase baseline exists, but its Clear value is outside the minimum/maximum represented by the training data. | Evaluation continues with a reduced baseline confidence factor of 0.70. |
+| `RGBW Baseline Status` | `OUTSIDE_TRAINING_RANGE` | A same-phase baseline exists, but its Clear value is outside the minimum/maximum represented by the training data. | The sample is committed as `INCONCLUSIVE_BASELINE_RANGE`; MATCH/MISMATCH classification and exhaustive estimation are skipped. |
 | `RGBW Estimated Power` | `ON` | Baseline-corrected RGBC signal is above the model's minimum expected optical norm. | Diagnostic only. |
 | `RGBW Estimated Power` | `UNKNOWN` | The corrected signal is too weak to prove ON, or no committed estimate exists yet. The model deliberately does not infer `OFF` from a weak optical signal. | Diagnostic only. |
 | `RGBW Verification` | `MATCH` | Residual of the commanded RGBW target is at or below the learned match threshold. | Counts as a successful expected-state match. |
@@ -337,15 +353,16 @@ below.
 | `RGBW Verification` | `INCONCLUSIVE_AMBIGUOUS` | Residual lies between match and mismatch thresholds. | Counts as inconclusive; the run continues. |
 | `RGBW Verification` | `INCONCLUSIVE_LOW_SIGNAL` | The model predicts too little optical signal for this target to classify it reliably. | Counts as inconclusive; the run continues. |
 | `RGBW Verification` | `INCONCLUSIVE_BASELINE` | No valid baseline for the current room-light phase was available to this evaluation. | Counts as inconclusive; the run continues. |
+| `RGBW Verification` | `INCONCLUSIVE_BASELINE_RANGE` | The phase baseline lies outside the model's trained Clear range. | Counts as inconclusive; no estimate is accepted, the run continues, and later checkpoints may restore a valid baseline. |
 | `RGBW Verification` | `SATURATED` | At least one 154 ms RGBC channel reached 62258 counts or more. | Sample is committed as inconclusive and must not be used as a normal model result. |
 | `RGBW Verification` | `TCS_UNAVAILABLE` | The model was invoked without an available TCS. | Diagnostic result; the acquisition state machine normally also aborts on confirmed TCS loss. |
 | `RGBW Verification` | `UNSUPPORTED` | Reserved for a target outside the model's representable domain. Current Test-19 challenge targets do not emit it. | Counts as inconclusive. |
 
-`RGBW Context Status = STALE` is therefore expected if the HA automation only
-writes its context inputs once. Refresh all four inputs at least every five
-minutes if context freshness is part of the experiment. A stale context is not
-a reason to discard the RGBC sample; retain the status in the export and decide
-during analysis whether to include or stratify that sample.
+`RGBW Context Status = STALE` is therefore expected when the existing HA
+automation only writes a context after a real change. This is intentional:
+freshness never blocks or invalidates a measurement and the automation need not
+send keepalive updates. Retain the status in the export and decide during
+analysis whether to include or stratify that sample.
 
 ### Calibration control and progress sensors
 
@@ -363,7 +380,7 @@ during analysis whether to include or stratify that sample.
 | `Water Level` | `NO_LIQUID` | Valid sensor frequency classified as the no-liquid reference. |
 | `Water Level` | `LEVEL_1` through `LEVEL_4` | Valid sensor frequency classified as the corresponding physical water level. |
 | `Water Level` | `UNKNOWN` | No usable interrupt/frequency window, signal below the minimum, or no classification within tolerance. This value is published immediately on signal loss. |
-| `Sketch Identity` | `19_ha-tcs-rgbw-model-challenge.ino - 19r3` | Exact uploaded sketch and revision, published on each MQTT connection. |
+| `Sketch Identity` | `19_ha-tcs-rgbw-model-challenge.ino - 19r5` | Exact uploaded sketch and revision, published on each MQTT connection. |
 | `RGBW Model Identity` | generated model version string | Exact coefficient set compiled into `model-data.h`; use it to separate exports made with different models. |
 
 `Calibration Target Kind`, target RGBW, both exposure records, model result, and
@@ -374,7 +391,7 @@ same record and must not be counted separately.
 ### Calibration Status
 
 `Calibration Status` is the state-machine diagnosis. The following table covers
-every value emitted by revision 19r3; wildcard rows enumerate the finite suffixes
+every value emitted by revision 19r5; wildcard rows enumerate the finite suffixes
 explicitly.
 
 | Value | Meaning | Run consequence |
@@ -407,10 +424,12 @@ explicitly.
 | `START_REJECTED_TCS_INTERRUPT` | A7 interrupt health is not currently proven at start time. | No run starts; arm state is retained. |
 | `WAITING_ROOM_ON_ACK` | `REQUEST_ON` was published; waiting up to 60 seconds for a fresh matching ACK command. | Acquisition waits. |
 | `WAITING_ROOM_OFF_ACK` | `REQUEST_OFF` was published; waiting up to 60 seconds for a fresh matching ACK command. | Acquisition waits. |
-| `ROOM_ON_SKIPPED_RELEASING_REQUEST` | No fresh ROOM_ON ACK arrived in 60 seconds. The ON phase is skipped and the request is being released before OFF is requested. | Run continues with the ROOM_OFF phase. |
-| `COMPLETE_ROOM_OFF_SKIPPED` | No fresh ROOM_OFF ACK arrived in 60 seconds. | Run ends successfully but without that phase. |
-| `CAPTURING_BASELINE_ROOM_ON` or `CAPTURING_BASELINE_ROOM_OFF` | Capturing the uncommitted physical-OFF dual-exposure baseline for the named phase. | Acquisition active. |
-| `CHALLENGE_ROOM_ON` or `CHALLENGE_ROOM_OFF` | Applying, settling, measuring, evaluating, and committing the 80 challenge targets for the named phase. | Acquisition active. |
+| `PHASE_SKIPPED_RELEASING_REQUEST` | The first requested phase received no fresh matching ACK in 60 seconds. Its request is released before the other phase is requested. | Run continues with the second phase, independent of whether ON or OFF came first. |
+| `COMPLETE_PHASE_SKIPPED` | The second requested phase received no fresh matching ACK in 60 seconds. | Run ends successfully but without that phase. |
+| `CAPTURING_BASELINE_ROOM_ON` or `CAPTURING_BASELINE_ROOM_OFF` | Capturing the initial uncommitted physical-OFF dual-exposure baseline for the named phase. | Acquisition active. |
+| `REBASELINE_CHECKPOINT` | Eight more targets were committed and a new uncommitted physical-OFF baseline is being captured. | The next target waits; Sequence does not advance. |
+| `REBASELINE_CONTEXT_CHANGE` | Room-light, window, or roller state changed during target work. The in-flight record was discarded and a new physical-OFF baseline is being captured. | The same target is retried; no partial Sequence is committed. |
+| `CHALLENGE_ROOM_ON` or `CHALLENGE_ROOM_OFF` | Applying, settling, measuring, evaluating, and committing the 80 permuted challenge targets for the named phase. | Acquisition active. |
 | `MEASUREMENT_PUBLISH_RETRY` | At least one field or the final Sequence publish failed while MQTT still reports connected. The complete record is frozen and retried every 500 ms. | IR and target progression pause; no duplicate Sequence is created. |
 | `ABORTED_MEASUREMENT_PUBLISH_TIMEOUT` | The frozen record could not be completely committed within 10 seconds. | Run aborts and disarms. |
 | `ABORTED_MQTT_LOST` | MQTT disconnected while calibration owned the lamp. | Run/arming aborts and disarms. |
@@ -500,14 +519,14 @@ $env:SKETCH = "sketches/system-tests/19_ha-tcs-rgbw-model-challenge"
 
 The Nano 33 IoT `InternalStorage` OTA backend divides the application flash in
 half. Despite the normal compile output naming 262144 bytes as the maximum, an
-OTA image must stay at or below approximately 126976 bytes. Revision 19r3
+OTA image must stay at or below approximately 126976 bytes. Revision 19r5
 therefore compiles out the inherited verbose Test-16 diagnostics while retaining
 one compact `BOOT` line and one `SAMPLE` line per committed measurement on
 Serial. Keep `VERBOSE_SERIAL_DIAGNOSTICS` disabled for OTA builds and verify the
 reported sketch size before upload.
 
-The pinned 19r3 build reports 125376 bytes and produces a 125392-byte
-binary, leaving 1584 bytes of OTA staging reserve.
+The pinned 19r5 build reports 126044 bytes and produces a 126060-byte
+binary, leaving 916 bytes of OTA staging reserve.
 
 ## OTA upload on Windows
 
@@ -547,9 +566,11 @@ Sketch Identity, reset status, MQTT, and renewed OTA reachability.
 - [ ] Exactly 59 entities appear under the separate Test-19 device.
 - [ ] Sketch and model identities match this README and `model-data.h`.
 - [ ] ROOM_ON and ROOM_OFF each commit exactly 80 contiguous Sequence values.
+- [ ] Successive six-hour slots alternate which room phase runs first.
 - [ ] Every target begins from a measured double-WHITE anchor.
-- [ ] The two OFF baselines are measured but do not advance Sequence.
-- [ ] All 16 control, 16 weak, and 48 space-filling targets occur per phase.
+- [ ] Initial and eight-target checkpoint OFF baselines do not advance Sequence.
+- [ ] A discrete context change discards the in-flight record, rebaselines, and retries the same target.
+- [ ] All 16 control, 16 weak, and 48 space-filling targets occur exactly once per phase despite permutation.
 - [ ] Model fields arrive before the corresponding Sequence commit.
 - [ ] A transient publish failure retries the same sample without IR or Sequence changes.
 - [ ] Model counters advance only after a successful Sequence commit.
@@ -561,7 +582,7 @@ Sketch Identity, reset status, MQTT, and renewed OTA reachability.
 - [ ] Weak red/mixed states may become inconclusive but never false confident MATCH.
 - [ ] Samples at or above 62258 long counts report SATURATED.
 - [ ] Context can be absent or stale without blocking a run.
-- [ ] External context changes only confidence/status and never sends IR.
+- [ ] Context staleness remains nonblocking; discrete changes only rebaseline the terrarium lamp and never operate the ceiling light.
 - [ ] Candidate search does not stall OTA, MQTT, watchdog, or sensor loops.
 - [ ] MQTT reconnect republishes state without IR or Sequence increments.
 - [ ] OTA remains reachable during ACK wait, acquisition, and model search.

@@ -78,7 +78,7 @@ constexpr const char* CALIBRATION_HA_UNIQUE_ID =
 constexpr const char* CALIBRATION_HA_DEVICE_NAME =
   "AutoTerra TCS RGBW Model Challenge";
 constexpr const char* SKETCH_IDENTITY =
-  "19_ha-tcs-rgbw-model-challenge.ino - 19r3";
+  "19_ha-tcs-rgbw-model-challenge.ino - 19r5";
 constexpr unsigned long FAN_RPM_INTERVAL_MS = 2000UL;
 constexpr unsigned long FAN_SPINUP_GRACE_MS = 5000UL;
 constexpr uint16_t FAN_RPM_FAULT_THRESHOLD = 100;
@@ -2799,16 +2799,10 @@ bool pumpCutoffLockoutActive(unsigned long nowMs) {
 }
 
 void writePumpRelay(bool on) {
-  digitalWrite(PIN_PUMP_RELAY, on ? PUMP_RELAY_ON_LEVEL : PUMP_RELAY_OFF_LEVEL);
-  if (setBoolIfChanged(pumpActualState, on)) {
-    pendingPumpPublish = true;
-    if (VERBOSE_SERIAL_DIAGNOSTICS && Serial) {
-      Serial.print(F("PUMP,relay="));
-      Serial.println(on ? F("ON") : F("OFF"));
-    }
-  }
+  (void)on;
+  digitalWrite(PIN_PUMP_RELAY, PUMP_RELAY_OFF_LEVEL);
+  pumpActualState = false;
 }
-
 void configurePumpRelay() {
   pinMode(PIN_PUMP_RELAY, OUTPUT);
   digitalWrite(PIN_PUMP_RELAY, PUMP_RELAY_OFF_LEVEL);
@@ -2818,6 +2812,9 @@ void configurePumpRelay() {
 }
 
 void updatePumpSafety() {
+  digitalWrite(PIN_PUMP_RELAY, PUMP_RELAY_OFF_LEVEL);
+  pumpActualState = false;
+  return;
   bool changed = false;
   bool sensorSignalPresent = pumpWaterSignalPresent();
   bool sensorUnavailable = !sensorSignalPresent;
@@ -3512,7 +3509,7 @@ void configureHomeAssistant() {
   device.setName(CALIBRATION_HA_DEVICE_NAME);
   device.setManufacturer(AUTOTERRA_HA_MANUFACTURER);
   device.setModel("Nano 33 IoT Test 19 RGBW model challenge");
-  device.setSoftwareVersion("ha-tcs-rgbw-model-challenge-19r3");
+  device.setSoftwareVersion("ha-tcs-rgbw-model-challenge-19r5");
 
   configureCalibrationHomeAssistant();
 
@@ -3577,7 +3574,7 @@ void configureHomeAssistant() {
   lightLuxSensor.setUnitOfMeasurement("lx");
   lightLuxSensor.setDeviceClass("illuminance");
   lightLuxSensor.setStateClass("measurement");
-  lightLuxSensor.setExpireAfter(TCS_ENTITY_EXPIRE_SECONDS);
+  lightLuxSensor.setExpireAfter(CAL_MONITOR_ENTITY_EXPIRE_SECONDS);
   lightSensorAvailableSensor.setName("Light Sensor Available");
   lightSensorAvailableSensor.setObjectId("terrarium_light_sensor_available");
   lightSensorAvailableSensor.setIcon("mdi:brightness-5");

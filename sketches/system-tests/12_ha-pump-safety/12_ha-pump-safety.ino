@@ -2,7 +2,6 @@
 #include <SPI.h>
 #include <Wire.h>
 #include <WiFiNINA.h>
-#include <WiFiUdp.h>
 #include <ArduinoOTA.h>
 #include <ArduinoHA.h>
 #include <Adafruit_TCS34725.h>
@@ -11,9 +10,6 @@
 #include <JC_EEPROM.h>
 #include <NTC_Thermistor.h>
 #include <math.h>
-#define DISABLE_CODE_FOR_RECEIVER
-#define NO_LED_SEND_FEEDBACK_CODE
-#include <IRremote.hpp>
 #include <string.h>
 
 #if __has_include("Credentials.h")
@@ -25,444 +21,474 @@
 
 constexpr uint8_t PIN_NTC = A0;
 constexpr uint8_t PIN_LIQUID_SENSOR = A1;
-constexpr uint8_t PIN_TCS_LED = 4;
-constexpr uint8_t PIN_TCS_INT = A7;
 constexpr uint8_t PIN_RTC_INT = 2;
 constexpr uint8_t PIN_IR_SEND = 3;
+constexpr uint8_t PIN_TCS_LED = 4;
 constexpr uint8_t PIN_FAN_PWM = 6;
 constexpr uint8_t PIN_FAN1_TACH = 9;
 constexpr uint8_t PIN_FAN2_TACH = 10;
 constexpr uint8_t PIN_PUMP_RELAY = 11;
-constexpr uint8_t I2C_ADDRESS_TCS34725 = 0x29;
-constexpr uint8_t I2C_ADDRESS_SHT45 = 0x44;
+constexpr uint8_t PIN_TCS_INT = A7;
+
+constexpr uint8_t I2C_ADDRESS_TCS = 0x29;
+constexpr uint8_t I2C_ADDRESS_SHT = 0x44;
 constexpr uint8_t I2C_ADDRESS_RTC = 0x68;
 constexpr uint8_t I2C_ADDRESS_EEPROM = 0x57;
+constexpr uint8_t TCS_COMMAND_AUTO_INCREMENT = 0x20;
+constexpr uint8_t TCS_COMMAND_CLEAR_INTERRUPT = 0x66;
 
-constexpr unsigned long LIQUID_MEASUREMENT_WINDOW_MS = 2000UL;
-constexpr unsigned long SENSOR_PUBLISH_INTERVAL_MS = 10000UL;
-constexpr unsigned long SHT45_MEASUREMENT_INTERVAL_MS = 30000UL;
-constexpr unsigned long SHT45_PUBLISH_INTERVAL_MS = 60000UL;
-constexpr unsigned long SHT45_RETRY_INTERVAL_MS = 30000UL;
-constexpr unsigned long SHT45_RESET_WAIT_MS = 10UL;
+constexpr uint8_t HA_ENTITY_COUNT = 57;
+constexpr char SKETCH_IDENTITY[] = "12_ha-pump-safety.ino - 12r9";
+constexpr char SOFTWARE_VERSION[] = "12r9";
 constexpr unsigned long I2C_STARTUP_GRACE_MS = 20000UL;
-constexpr unsigned long I2C_STARTUP_RETRY_MS = 10000UL;
-constexpr unsigned long I2C_ALL_UNAVAILABLE_RECOVERY_MS = 15000UL;
-constexpr unsigned long TCS_STALE_TIMEOUT_MS = 2000UL;
-constexpr unsigned long TCS_RECOVERY_INTERVAL_MS = 10000UL;
-constexpr unsigned long TCS_HEALTH_CHECK_INTERVAL_MS = 5000UL;
-constexpr unsigned long RTC_RECOVERY_INTERVAL_MS = 10000UL;
-constexpr unsigned long EEPROM_RECOVERY_INTERVAL_MS = 10000UL;
-constexpr uint16_t SHT45_ENTITY_EXPIRE_SECONDS = 90;
-constexpr uint16_t TCS_ENTITY_EXPIRE_SECONDS = 30;
-constexpr uint16_t RTC_ENTITY_EXPIRE_SECONDS = 30;
-constexpr unsigned long NTC_MEASUREMENT_INTERVAL_MS = 60000UL;
-constexpr uint8_t NTC_RAW_SAMPLE_COUNT = 20;
-constexpr uint8_t NTC_THERMISTOR_READINGS = 10;
-constexpr long NTC_THERMISTOR_READING_DELAY_MS = 5;
-constexpr uint16_t NTC_ENTITY_EXPIRE_SECONDS = 150;
-constexpr uint8_t NTC_ADC_RESOLUTION_BITS = 10;
-constexpr uint16_t NTC_ADC_MAX_COUNT = 1023;
-constexpr uint16_t NTC_RAIL_FAULT_COUNT = 5;
-constexpr uint8_t HA_ENTITY_COUNT = 50;
-constexpr unsigned long FAN_RPM_INTERVAL_MS = 2000UL;
-constexpr unsigned long FAN_SPINUP_GRACE_MS = 5000UL;
-constexpr uint16_t FAN_RPM_FAULT_THRESHOLD = 100;
-constexpr uint8_t FAN_PULSES_PER_REVOLUTION = 2;
-constexpr uint8_t FAN_DEFAULT_PERCENT = 30;
-constexpr uint8_t FAN_MIN_EFFECTIVE_PERCENT = 10;
-constexpr uint8_t FAN_AUTO_FALLBACK_PERCENT = 50;
-constexpr uint8_t FAN1_MIN_EXPECTED_PERCENT = 7;
-constexpr uint8_t FAN2_MIN_EXPECTED_PERCENT = 9;
-constexpr float NTC_MIN_PLAUSIBLE_C = -20.0f;
-constexpr float NTC_MAX_PLAUSIBLE_C = 80.0f;
-constexpr double NTC_REFERENCE_RESISTOR_OHM = 8200.0;
-constexpr double NTC_NOMINAL_RESISTANCE_OHM = 10000.0;
-constexpr double NTC_NOMINAL_TEMPERATURE_C = 25.0;
+constexpr unsigned long I2C_RETRY_MS = 10000UL;
+constexpr unsigned long I2C_ALL_DOWN_RECOVERY_MS = 15000UL;
+constexpr unsigned long MQTT_HARD_RECOVERY_MS = 60000UL;
+constexpr unsigned long MQTT_EVENT_PUBLISH_MIN_INTERVAL_MS = 100UL;
+constexpr unsigned long MQTT_POST_CONNECT_PUBLISH_DELAY_MS = 1000UL;
+constexpr unsigned long LEGACY_CLEANUP_START_DELAY_MS = 2000UL;
+constexpr unsigned long LEGACY_CLEANUP_INTERVAL_MS = 100UL;
+constexpr unsigned long SENSOR_PUBLISH_INTERVAL_MS = 60000UL;
+constexpr uint16_t SENSOR_EXPIRE_SECONDS = 150;
+constexpr unsigned long SHT_INTERVAL_MS = 30000UL;
+constexpr unsigned long SHT_RESET_WAIT_MS = 10UL;
+constexpr unsigned long NTC_INTERVAL_MS = 60000UL;
+constexpr unsigned long LIQUID_WINDOW_MS = 2000UL;
+constexpr unsigned long FAN_WINDOW_MS = 2000UL;
+constexpr unsigned long RTC_INTERVAL_MS = 60000UL;
+constexpr unsigned long TCS_STALE_MS = 2000UL;
+constexpr uint8_t TCS_FAILURE_CONFIRMATIONS = 3;
+constexpr unsigned long RELAY_AUTO_OFF_MS = 60000UL;
+constexpr unsigned long PUMP_OFF_PULSE_MS = 200UL;
+constexpr unsigned long PUMP_ON_PULSE_MS = 600UL;
+constexpr unsigned long PUMP_FEEDBACK_TIMEOUT_MS = 7000UL;
+constexpr unsigned long PUMP_SETTLE_MS = 20000UL;
+constexpr unsigned long PUMP_MEASUREMENT_BLANKING_MS = 3000UL;
+constexpr uint8_t LATENCY_TEST_PAIRS = 10;
+constexpr uint32_t EVENT_MARKER_OFFSET = 0x0200UL;
+constexpr uint32_t EVENT_MARKER_MAGIC = 0x41545045UL;
+constexpr uint16_t EVENT_MARKER_VERSION = 2;
+constexpr uint32_t WATCHDOG_BREADCRUMB_MAGIC = 0xA7120000UL;
+
+constexpr uint8_t NTC_ADC_BITS = 10;
+constexpr uint16_t NTC_ADC_MAX = 1023;
+constexpr uint16_t NTC_RAIL_FAULT = 5;
+constexpr uint8_t NTC_RAW_SAMPLES = 20;
+constexpr uint8_t NTC_READINGS = 10;
+constexpr long NTC_READING_DELAY_MS = 5;
+constexpr double NTC_REFERENCE_OHM = 8200.0;
+constexpr double NTC_NOMINAL_OHM = 10000.0;
+constexpr double NTC_NOMINAL_C = 25.0;
 constexpr double NTC_B_COEFFICIENT = 3950.0;
-constexpr bool PUMP_RELAY_ACTIVE_HIGH = true;
-constexpr uint8_t PUMP_RELAY_ON_LEVEL = PUMP_RELAY_ACTIVE_HIGH ? HIGH : LOW;
-constexpr uint8_t PUMP_RELAY_OFF_LEVEL = PUMP_RELAY_ACTIVE_HIGH ? LOW : HIGH;
-constexpr unsigned long PUMP_CUTOFF_LOCKOUT_MS = 20000UL;
-constexpr float PUMP_SENSOR_MIN_SIGNAL_HZ = 1.0f;
-constexpr unsigned long PUMP_UNCLASSIFIED_GRACE_MS =
-  3UL * LIQUID_MEASUREMENT_WINDOW_MS;
-constexpr uint8_t SHT45_ADDRESS = SHT45_I2C_ADDR_44;
-
-struct FanCurvePoint {
-  float input;
-  uint8_t percent;
-};
-
-constexpr FanCurvePoint FAN_TEMPERATURE_CURVE[] = {
-  { 22.0f, 0 },
-  { 28.0f, 30 },
-  { 32.0f, 50 },
-  { 35.0f, 70 }
-};
-
-constexpr FanCurvePoint FAN_HUMIDITY_CURVE[] = {
-  { 75.0f, 0 },
-  { 85.0f, 20 },
-  { 90.0f, 50 },
-  { 98.0f, 80 }
-};
-
-struct EepromBlobHeader {
-  uint32_t magic;
-  uint16_t version;
-  uint16_t length;
-};
-
-struct PersistentConfigBlob {
-  EepromBlobHeader header;
-  uint8_t fanMode;
-  uint8_t manualPercent;
-  uint8_t minimumPwmPercent;
-  uint8_t pumpEnableRequested;
-  uint8_t reserved[3];
-};
-
-struct PersistentRuntimeBlob {
-  EepromBlobHeader header;
-  uint32_t bootCount;
-  uint8_t reserved[8];
-};
-constexpr uint32_t EEPROM_CONFIG_OFFSET = 0x0000UL;
-constexpr uint32_t EEPROM_RUNTIME_OFFSET = 0x0100UL;
-constexpr uint32_t EEPROM_CONFIG_MAGIC = 0x41544346UL;
-constexpr uint32_t EEPROM_RUNTIME_MAGIC = 0x41545254UL;
-constexpr uint16_t EEPROM_BLOB_VERSION = 2;
-constexpr uint32_t AT24C32_SIZE_BYTES = 4096UL;
-constexpr uint16_t NTP_LOCAL_PORT = 2390;
-constexpr uint16_t NTP_SERVER_PORT = 123;
-constexpr uint8_t NTP_PACKET_SIZE = 48;
-constexpr unsigned long NTP_REQUEST_TIMEOUT_MS = 5000UL;
-constexpr unsigned long NTP_RETRY_INTERVAL_MS = 10000UL;
-constexpr unsigned long NTP_RESYNC_INTERVAL_MS = 86400000UL;
-constexpr uint32_t NTP_TO_UNIX_EPOCH_SECONDS = 2208988800UL;
-constexpr uint32_t TEST_LOCAL_UTC_OFFSET_SECONDS = 7200UL;
-constexpr uint8_t MORNING_ALARM_HOUR = 11;
-constexpr uint8_t AFTERNOON_ALARM_HOUR = 12;
-constexpr uint16_t IR_TOGGLE_ADDRESS = 0x04;
-constexpr uint8_t IR_TOGGLE_COMMAND = 0x40;
-constexpr uint8_t IR_TOGGLE_REPEATS = 0;
-constexpr unsigned long LAMP_VERIFY_SETTLE_MS = 3000UL;
-constexpr unsigned long LAMP_VERIFY_TIMEOUT_MS = 10000UL;
-constexpr uint8_t LAMP_VERIFY_MIN_CHANGE_PERCENT = 20;
-constexpr uint16_t LAMP_VERIFY_MIN_CLEAR_DELTA = 100;
+constexpr float NTC_MIN_C = -20.0f;
+constexpr float NTC_MAX_C = 80.0f;
 constexpr float LEVEL_TOLERANCE_PERCENT = 10.0f;
-constexpr float LEVEL4_DEPTH_FROM_TOP_MM = 24.4f;
-constexpr float LEVEL_SPACING_MM = 16.0f;
-constexpr float SENSOR_TOP_TO_TANK_BOTTOM_MM = 76.0f;
-constexpr uint8_t FILTER_SAMPLE_COUNT = 4;
+constexpr uint8_t LIQUID_FILTER_SAMPLES = 4;
+constexpr uint8_t FAN_PULSES_PER_REVOLUTION = 2;
+constexpr unsigned long EVENT_CHECKPOINTS_MS[] = {
+  250UL, 1000UL, 5000UL, 15000UL, 30000UL
+};
+constexpr uint8_t EVENT_CHECKPOINT_COUNT =
+  sizeof(EVENT_CHECKPOINTS_MS) / sizeof(EVENT_CHECKPOINTS_MS[0]);
 
-enum LiquidLevel {
-  LEVEL_NO_LIQUID,
-  LEVEL_1,
-  LEVEL_2,
-  LEVEL_3,
-  LEVEL_4,
-  LEVEL_UNKNOWN
+enum DeviceIndex : uint8_t {
+  DEVICE_TCS, DEVICE_SHT, DEVICE_RTC, DEVICE_EEPROM, DEVICE_COUNT
+};
+enum ShtState : uint8_t { SHT_NEEDS_INIT, SHT_WAIT_RESET, SHT_READY };
+enum LiquidLevel : uint8_t {
+  LEVEL_NO_LIQUID, LEVEL_1, LEVEL_2, LEVEL_3, LEVEL_4, LEVEL_UNKNOWN
+};
+enum RelayEventType : uint8_t {
+  EVENT_NONE,
+  EVENT_RELAY_ON_NO_PUMP,
+  EVENT_RELAY_OFF_NO_PUMP,
+  EVENT_RELAY_ON_WITH_PUMP,
+  EVENT_RELAY_OFF_WITH_PUMP,
+  EVENT_LOAD_CONNECT_RELAY_OFF,
+  EVENT_LOAD_DISCONNECT_RELAY_OFF,
+  EVENT_LOAD_CONNECT_WHILE_RELAY_ON,
+  EVENT_LOAD_DISCONNECT_WHILE_RELAY_ON,
+  EVENT_AUTO_OFF,
+  EVENT_OTA_FORCED_OFF
+};
+enum PulseState : uint8_t {
+  PULSE_IDLE, PULSE_PRESSING, PULSE_WAIT_FEEDBACK, PULSE_SETTLING
+};
+enum LoopPhase : uint8_t {
+  PHASE_IDLE, PHASE_SETUP, PHASE_WIFI, PHASE_OTA, PHASE_MQTT,
+  PHASE_I2C, PHASE_TCS, PHASE_SHT, PHASE_RTC, PHASE_EEPROM,
+  PHASE_WATER, PHASE_NTC, PHASE_FAN, PHASE_RELAY, PHASE_PUBLISH
 };
 
-enum NtpSyncState {
-  NTP_WAITING_FOR_WIFI,
-  NTP_READY_TO_REQUEST,
-  NTP_WAITING_FOR_RESPONSE,
-  NTP_SYNCED
+struct RetainedPhase {
+  uint32_t word;
+  uint32_t inverseWord;
 };
-
-enum PendingIrAction {
-  IR_ACTION_NONE,
-  IR_ACTION_EXPECT_ON,
-  IR_ACTION_EXPECT_OFF
-};
-
-enum Sht45InitState {
-  SHT45_READY_TO_INITIALIZE,
-  SHT45_WAITING_AFTER_RESET,
-  SHT45_READY
-};
-
-enum FanMode : uint8_t {
-  FAN_MODE_AUTO = 0,
-  FAN_MODE_MANUAL = 1
-};
-
-
-struct LevelDefinition {
-  LiquidLevel level;
-  const char* name;
-  float nominalFrequencyHz;
-  bool hasDepth;
-  float depthFromTopMm;
-};
-
-struct Classification {
-  LiquidLevel level;
-  const char* name;
-  float nominalFrequencyHz;
-  float deviationPercent;
-  bool withinTolerance;
-  bool hasWaterHeight;
-  float waterHeightMm;
-};
+volatile RetainedPhase retainedPhase __attribute__((section(".noinit")));
 
 struct TcsReading {
   uint16_t red;
   uint16_t green;
   uint16_t blue;
   uint16_t clear;
-  uint16_t colorTemperatureK;
   uint16_t lux;
-  float redPercent;
-  float greenPercent;
-  float bluePercent;
-  float chromaticityX;
-  float chromaticityY;
 };
+struct LevelDefinition {
+  LiquidLevel level;
+  const char* name;
+  float nominalHz;
+};
+struct DeviceHealth {
+  bool available;
+  uint32_t errors;
+  unsigned long lastAttemptMs;
+  char status[40];
+};
+struct DiagnosticCounters {
+  uint32_t tcs;
+  uint32_t sht;
+  uint32_t rtc;
+  uint32_t eeprom;
+  uint32_t busRecoveries;
+  uint32_t wifiDisconnects;
+  uint32_t mqttDisconnects;
+  uint32_t mqttRecoveries;
+  uint32_t unexpectedTachPulses;
+};
+struct EventMarker {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t length;
+  uint32_t bootCount;
+  uint32_t sequence;
+  uint8_t open;
+  uint8_t eventType;
+  uint8_t relayState;
+  uint8_t oldContext;
+  uint8_t newContext;
+  uint8_t pulseTarget;
+  uint8_t feedbackKnown;
+  uint8_t feedbackState;
+  uint8_t pulsePhase;
+  uint8_t reserved[7];
+};
+static_assert(sizeof(EventMarker) == 32, "Event marker layout changed");
 
-const LevelDefinition LEVEL_DEFINITIONS[] = {
-  {LEVEL_NO_LIQUID, "NO_LIQUID", 20.0f, false, 0.0f},
-  {LEVEL_1, "LEVEL_1", 50.0f, true, LEVEL4_DEPTH_FROM_TOP_MM + (3.0f * LEVEL_SPACING_MM)},
-  {LEVEL_2, "LEVEL_2", 100.0f, true, LEVEL4_DEPTH_FROM_TOP_MM + (2.0f * LEVEL_SPACING_MM)},
-  {LEVEL_3, "LEVEL_3", 200.0f, true, LEVEL4_DEPTH_FROM_TOP_MM + LEVEL_SPACING_MM},
-  {LEVEL_4, "LEVEL_4", 400.0f, true, LEVEL4_DEPTH_FROM_TOP_MM},
+constexpr LevelDefinition LEVELS[] = {
+  {LEVEL_NO_LIQUID, "NO_LIQUID", 20.0f},
+  {LEVEL_1, "LEVEL_1", 50.0f},
+  {LEVEL_2, "LEVEL_2", 100.0f},
+  {LEVEL_3, "LEVEL_3", 200.0f},
+  {LEVEL_4, "LEVEL_4", 400.0f}
 };
-constexpr uint8_t LEVEL_DEFINITION_COUNT = sizeof(LEVEL_DEFINITIONS) / sizeof(LEVEL_DEFINITIONS[0]);
 
 WiFiClient wifiClient;
-WiFiUDP ntpUdp;
 HADevice device(AUTOTERRA_HA_UNIQUE_ID);
 HAMqtt mqtt(wifiClient, device, HA_ENTITY_COUNT);
 
-HASensorNumber uptimeSensor("uptime_seconds");
-HASensor waterLevelSensor("water_level");
-HASensorNumber waterLevelMmSensor("water_level_mm", HABaseDeviceType::PrecisionP1);
-HASensorNumber waterFrequencySensor("water_level_frequency", HABaseDeviceType::PrecisionP1);
-HABinarySensor waterLevelValidSensor("water_level_valid");
-HASensorNumber lightRedPercentSensor("light_red_percent", HABaseDeviceType::PrecisionP1);
-HASensorNumber lightGreenPercentSensor("light_green_percent", HABaseDeviceType::PrecisionP1);
-HASensorNumber lightBluePercentSensor("light_blue_percent", HABaseDeviceType::PrecisionP1);
-HASensorNumber lightChromaticityXSensor("light_chromaticity_x", HABaseDeviceType::PrecisionP3);
-HASensorNumber lightChromaticityYSensor("light_chromaticity_y", HABaseDeviceType::PrecisionP3);
-HASensor rtcStatusSensor("rtc_test_status");
-HASensor rtcTimeSensor("rtc_time");
+HASwitch pumpRelayCommandSwitch("pump_relay_command");
+HASwitch pumpConnectedSwitch("pump_connected");
+HABinarySensor relayOutputStateSensor("pump_relay_output_state");
+HASensor pumpTestStatusSensor("pump_test_status");
+HASensorNumber relayEventSequenceSensor("pump_relay_event_sequence");
+HABinarySensor relayObservationActiveSensor("pump_relay_observation_active");
+HASensor relayLastEdgeSensor("pump_relay_last_edge");
+HASensorNumber relayAutoOffRemainingSensor("pump_relay_auto_off_remaining");
+HASensorNumber relayEventErrorDeltaSensor("pump_relay_event_error_delta");
+HASwitch pumpFeedbackSwitch("pump_smart_switch_feedback");
+HAButton pumpLatencyTestButton("pump_latency_test");
+HASensorNumber pumpFeedbackRequestSequenceSensor("pump_feedback_request_sequence");
+HASensorNumber pumpFeedbackLatencyLastSensor("pump_feedback_latency_last_ms");
+HASensorNumber pumpFeedbackLatencyMaxSensor("pump_feedback_latency_max_ms");
+HASensorNumber pumpFeedbackLatencySamplesSensor("pump_feedback_latency_sample_count");
+HASensorNumber pumpFeedbackTimeoutCountSensor("pump_feedback_timeout_count");
+HASensor pumpLatencyTestProgressSensor("pump_latency_test_progress");
+
+HASensor uptimeSensor("uptime");
+HASensor sketchIdentitySensor("sketch_identity");
+HASensor resetCauseSensor("reset_cause");
+HASensor lastWatchdogPhaseSensor("last_watchdog_phase");
+HASensorNumber bootCountSensor("diagnostic_boot_count");
+HASensorNumber wifiRssiSensor("wifi_rssi");
+HASensorNumber wifiDisconnectCountSensor("wifi_disconnect_count");
+HASensorNumber mqttDisconnectCountSensor("mqtt_disconnect_count");
+HASensorNumber mqttRecoveryCountSensor("mqtt_recovery_count");
+HASensorNumber i2cBusRecoveryCountSensor("i2c_bus_recovery_count");
+
+HABinarySensor tcsAvailableSensor("tcs_available");
+HASensor tcsStatusSensor("tcs_status");
+HASensorNumber tcsErrorCountSensor("tcs_i2c_error_count");
+HABinarySensor shtAvailableSensor("sht45_available");
+HASensor shtStatusSensor("sht45_status");
+HASensorNumber shtErrorCountSensor("sht45_i2c_error_count");
 HABinarySensor rtcAvailableSensor("rtc_available");
-HASensor lampExpectedStateSensor("light_expected_state");
-HASensor lampActualStateSensor("light_actual_state");
-HASensorNumber lightColorTemperatureSensor("light_color_temperature");
+HASensor rtcStatusSensor("rtc_status");
+HASensorNumber rtcErrorCountSensor("rtc_i2c_error_count");
+HABinarySensor eepromAvailableSensor("eeprom_available");
+HASensor eepromStatusSensor("eeprom_status");
+HASensorNumber eepromErrorCountSensor("eeprom_i2c_error_count");
+
+HASensorNumber rawRedSensor("light_raw_red");
+HASensorNumber rawGreenSensor("light_raw_green");
+HASensorNumber rawBlueSensor("light_raw_blue");
+HASensorNumber rawClearSensor("light_raw_clear");
 HASensorNumber lightLuxSensor("light_lux");
-HABinarySensor lightSensorAvailableSensor("light_sensor_available");
-HASensorNumber airTemperatureSensor("air_temperature", HABaseDeviceType::PrecisionP1);
-HASensorNumber airHumiditySensor("air_humidity", HABaseDeviceType::PrecisionP1);
-HABinarySensor sht45AvailableSensor("sht45_available");
-HASensor sht45StatusSensor("sht45_status");
-HASensorNumber waterTemperatureCSensor("water_temperature_c", HABaseDeviceType::PrecisionP1);
-HASensorNumber waterTemperatureFSensor("water_temperature_f", HABaseDeviceType::PrecisionP1);
-HASensorNumber waterTemperatureKSensor("water_temperature_k", HABaseDeviceType::PrecisionP1);
-HABinarySensor waterTempFaultSensor("water_temp_fault");
-HASensor waterTempStatusSensor("water_temp_status");
-HAFan fans("fans", HAFan::SpeedsFeature);
-HASelect fanModeSelect("fan_mode");
-HANumber fanManualPercentNumber("fan_manual_percent");
-HASensorNumber fanPwmPercentSensor("fan_pwm_percent");
+HASensorNumber airTemperatureSensor(
+  "air_temperature", HABaseDeviceType::PrecisionP1);
+HASensorNumber airHumiditySensor(
+  "air_humidity", HABaseDeviceType::PrecisionP1);
+HASensor rtcTimeSensor("rtc_time");
+HASensorNumber waterTemperatureSensor(
+  "water_temperature_c", HABaseDeviceType::PrecisionP1);
+HASensor ntcStatusSensor("water_temp_status");
+HASensor waterLevelSensor("water_level");
+HASensorNumber waterFrequencySensor(
+  "water_level_frequency", HABaseDeviceType::PrecisionP1);
+HASensor waterStatusSensor("water_status");
+HASensorNumber fanPwmSensor("fan_pwm_percent");
 HASensorNumber fan1RpmSensor("fan1_rpm");
 HASensorNumber fan2RpmSensor("fan2_rpm");
-HASensorNumber fanAutoTargetPercentSensor("fan_auto_target_percent");
-HASensorNumber fanMinPwmPercentSensor("fan_min_pwm_percent");
-HABinarySensor fanAutoFallbackSensor("fan_auto_fallback");
-HABinarySensor fan1FaultSensor("fan1_fault");
-HABinarySensor fan2FaultSensor("fan2_fault");
-HABinarySensor eepromAvailableSensor("eeprom_available");
-HABinarySensor eepromConfigValidSensor("eeprom_config_valid");
-HASensor eepromStatusSensor("eeprom_status");
-HASensorNumber eepromBootCountSensor("eeprom_boot_count");
-HASensorNumber eepromWriteCountSensor("eeprom_write_count");
-HAButton eepromSaveConfigButton("eeprom_save_config");
-HAButton eepromReloadConfigButton("eeprom_reload_config");
-HAButton eepromDefaultsButton("eeprom_defaults");
-HASwitch pumpEnableSwitch("pump_enable");
-HABinarySensor pumpCutoffActiveSensor("pump_cutoff_active");
-HABinarySensor pumpActualStateSensor("pump_actual_state");
-HABinarySensor waterSensorUnavailableWarningSensor("water_sensor_unavailable_warning");
+HASensor fanStatusSensor("fan_status");
+HASensor safeOutputsStatusSensor("safe_outputs_status");
 
-Adafruit_TCS34725 tcs(TCS34725_INTEGRATIONTIME_154MS, TCS34725_GAIN_1X);
+Adafruit_TCS34725 tcs(
+  TCS34725_INTEGRATIONTIME_154MS, TCS34725_GAIN_1X);
 RTC_DS3231 rtc;
-JC_EEPROM at24c32(JC_EEPROM::kbits_32, 1, 32, I2C_ADDRESS_EEPROM);
-SensirionI2cSht4x sht45;
+JC_EEPROM at24c32(
+  JC_EEPROM::kbits_32, 1, 32, I2C_ADDRESS_EEPROM);
+SensirionI2cSht4x sht;
 NTC_Thermistor waterThermistor(
-  PIN_NTC,
-  NTC_REFERENCE_RESISTOR_OHM,
-  NTC_NOMINAL_RESISTANCE_OHM,
-  NTC_NOMINAL_TEMPERATURE_C,
-  NTC_B_COEFFICIENT,
-  NTC_THERMISTOR_READINGS,
-  NTC_THERMISTOR_READING_DELAY_MS
+  PIN_NTC, NTC_REFERENCE_OHM, NTC_NOMINAL_OHM, NTC_NOMINAL_C,
+  NTC_B_COEFFICIENT, NTC_READINGS, NTC_READING_DELAY_MS
 );
 
-volatile unsigned long liquidPulseCount = 0;
+volatile uint32_t liquidPulses = 0;
 volatile bool tcsInterruptPending = false;
-volatile bool rtcAlarmInterruptPending = false;
-volatile unsigned long fan1PulseCount = 0;
-volatile unsigned long fan2PulseCount = 0;
+volatile uint32_t tcsInterruptCount = 0;
+volatile uint32_t fan1Pulses = 0;
+volatile uint32_t fan2Pulses = 0;
+
+DeviceHealth health[DEVICE_COUNT] = {
+  {false, 0, 0, "NOT_STARTED"},
+  {false, 0, 0, "NOT_STARTED"},
+  {false, 0, 0, "NOT_STARTED"},
+  {false, 0, 0, "NOT_STARTED"}
+};
 
 bool wifiModuleAvailable = true;
 bool mqttStarted = false;
 bool otaStarted = false;
-bool pendingUptimeRepublish = true;
-bool pendingSensorRepublish = true;
-bool liquidInterruptAvailable = false;
+bool i2cStarted = false;
+bool i2cConfigured = false;
 bool tcsInterruptAvailable = false;
-bool rtcAvailable = false;
-bool rtcInterruptAvailable = false;
-bool rtcAlarmsConfigured = false;
-bool ntpUdpStarted = false;
-bool pendingRtcStatusPublish = true;
-bool pendingLampExpectedStatePublish = true;
-bool pendingLampActualStatePublish = true;
-bool lampVerificationPending = false;
-bool i2cInitialized = false;
-bool i2cSubsystemConfigured = false;
-NtpSyncState ntpSyncState = NTP_WAITING_FOR_WIFI;
-bool hasLiquidReading = false;
-bool tcsAvailable = false;
+bool liquidInterruptAvailable = false;
+bool fanInterruptsAvailable = false;
+bool relayOn = false;
+bool pumpConnected = false;
+bool pumpFeedbackKnown = false;
+bool pumpFeedbackOn = false;
+bool pumpFeedbackAvailable = false;
+bool pumpCommandTargetOn = false;
+bool pulseTargetOn = false;
+bool latencyTestActive = false;
+bool latencyTestNextOn = true;
+bool latencyNormalization = false;
+bool feedbackMatchedDuringPulse = false;
+bool pumpMeasurementBlankingActive = false;
+bool observationActive = false;
+bool eventMarkerPersisted = false;
+bool pendingIdentityPublish = true;
+bool pendingFullPublish = true;
+bool pendingForcePublish = true;
+bool pendingRecoveredMeasurementPublish = false;
+bool pendingWaterUnknown = false;
+bool legacyCleanupPending = true;
 bool hasTcsReading = false;
-bool sht45Available = false;
-bool hasSht45Reading = false;
-bool pendingSht45Publish = true;
-bool pendingNtcPublish = true;
+bool hasShtReading = false;
+bool hasRtcReading = false;
 bool hasNtcReading = false;
-bool ntcFault = true;
-bool ntcMeasurementCompletedOnce = false;
-bool fanTachInterruptsAvailable = false;
-bool fanCommandedOn = false;
-FanMode fanMode = FAN_MODE_MANUAL;
-bool fanAutoFallback = false;
-bool eepromAvailable = false;
-bool eepromConfigValid = false;
-bool pendingEepromPublish = true;
-bool eepromBootAccountingDone = false;
-bool eepromConfigHandled = false;
-bool fan1Fault = false;
-bool fan2Fault = false;
-bool pendingFanPublish = true;
-bool pumpEnableRequested = false;
-bool pumpEnablePersistentRequest = false;
-bool pumpCutoffActive = false;
-bool pumpActualState = false;
-bool pumpSensorFailureOverride = false;
-bool waterSensorUnavailableWarning = true;
-bool pumpWaterConfirmed = false;
-bool firstPumpWaterCheckDone = false;
-bool pendingPumpPublish = true;
-Sht45InitState sht45InitState = SHT45_READY_TO_INITIALIZE;
-int lastWifiStatus = WL_IDLE_STATUS;
+bool hasLiquidReading = false;
+bool watchdogEnabled = false;
+bool eepromBootLoaded = false;
 
-unsigned long lastWifiAttemptMs = 0;
-unsigned long lastUptimePublishMs = 0;
-unsigned long lastSensorPublishMs = 0;
-unsigned long lastSerialStatusMs = 0;
-unsigned long ntpRequestStartedMs = 0;
-unsigned long lastNtpAttemptMs = 0;
-unsigned long lastSuccessfulNtpSyncMs = 0;
-unsigned long lastSht45InitAttemptMs = 0;
-unsigned long sht45ResetStartedMs = 0;
-unsigned long lastSht45MeasurementMs = 0;
-unsigned long lastFanRpmMeasurementMs = 0;
-unsigned long fanCommandChangedMs = 0;
-unsigned long lastFan1PulseCount = 0;
-unsigned long lastFan2PulseCount = 0;
-unsigned long lastSht45PublishMs = 0;
-unsigned long lastNtcMeasurementMs = 0;
-unsigned long lastI2cInitAttemptMs = 0;
-unsigned long allI2cUnavailableSinceMs = 0;
-unsigned long lastI2cBusRecoveryMs = 0;
-unsigned long lastTcsHealthCheckMs = 0;
-unsigned long lastTcsRecoveryAttemptMs = 0;
-unsigned long lastRtcRecoveryAttemptMs = 0;
-unsigned long lastEepromRecoveryAttemptMs = 0;
-unsigned long pumpCutoffStartedMs = 0;
-unsigned long pumpUnclassifiedStartedMs = 0;
-uint32_t lastSyncedUtcEpoch = 0;
-
-DateTime morningAlarmTarget;
-DateTime afternoonAlarmTarget;
-const char* rtcStatus = "STARTING";
-const char* lampExpectedState = "UNKNOWN";
-const char* lampActualState = "UNKNOWN";
-PendingIrAction pendingIrAction = IR_ACTION_NONE;
-PendingIrAction lampVerificationAction = IR_ACTION_NONE;
-unsigned long lampVerificationStartedMs = 0;
-uint32_t lampVerificationBaselineSequence = 0;
-uint16_t lampVerificationBaselineClear = 0;
-uint16_t lampVerificationBaselineLux = 0;
-uint32_t tcsReadingSequence = 0;
-uint32_t lastPublishedTcsSequence = 0;
-unsigned long latestTcsReadingMs = 0;
-uint8_t ntpPacket[NTP_PACKET_SIZE] = {};
-unsigned long liquidMeasurementStartedMs = 0;
-unsigned long lastLiquidPulseTotal = 0;
-
-float filterSamples[FILTER_SAMPLE_COUNT] = {};
-uint8_t filterCount = 0;
-uint8_t filterIndex = 0;
-float latestRawFrequencyHz = 0.0f;
-float latestFilteredFrequencyHz = 0.0f;
-Classification latestClassification = {
-  LEVEL_UNKNOWN, "UNKNOWN", 0.0f, 0.0f, false, false, 0.0f
-};
-TcsReading latestTcsReading = {};
+ShtState shtState = SHT_NEEDS_INIT;
+TcsReading latestTcs = {};
 float latestAirTemperatureC = 0.0f;
-float latestAirHumidityPercent = 0.0f;
+float latestHumidity = 0.0f;
 float latestWaterTemperatureC = 0.0f;
-float latestWaterTemperatureF = 0.0f;
-float latestWaterTemperatureK = 0.0f;
-float latestNtcRawAdc = 0.0f;
+float latestWaterFrequencyHz = 0.0f;
 float latestFan1Rpm = 0.0f;
 float latestFan2Rpm = 0.0f;
-uint8_t selectedFanPercent = FAN_DEFAULT_PERCENT;
-uint8_t fanMinEffectivePercent = FAN_MIN_EFFECTIVE_PERCENT;
-uint8_t fanAutoTargetPercent = 0;
-uint8_t effectiveFanPercent = 0;
-uint8_t fanArduinoPwm = 255;
-const char* ntcStatus = "STARTING";
-char sht45Status[32] = "STARTING";
-char eepromStatus[40] = "STARTING";
-uint32_t eepromBootCount = 0;
-uint32_t eepromWriteCount = 0;
+LiquidLevel latestWaterLevel = LEVEL_UNKNOWN;
+char latestRtcTime[6] = "--:--";
+char ntcStatus[40] = "NOT_STARTED";
+char waterStatus[40] = "NOT_STARTED";
+char fanStatus[40] = "NOT_STARTED";
+char safeOutputsStatus[40] = "SAFE";
+char pumpTestStatus[56] = "READY";
+char relayLastEdge[48] = "NONE";
+char bootEventStatus[48] = "NO_OPEN_EVENT";
+const char* resetCause = "BOOT_RESET";
+const char* lastWatchdogPhase = "NOT_WATCHDOG_RESET";
+
+uint8_t tcsConsecutiveFailures = 0;
+uint32_t lastTcsInterruptSeen = 0;
+uint32_t i2cBusRecoveryCount = 0;
+uint32_t wifiDisconnectCount = 0;
+uint32_t mqttDisconnectCount = 0;
+uint32_t mqttRecoveryCount = 0;
+uint32_t unexpectedTachPulses = 0;
+uint32_t bootCount = 0;
+uint32_t relayEventSequence = 0;
+uint32_t relayEventErrorDelta = 0;
+uint32_t pumpFeedbackRequestSequence = 0;
+uint32_t pumpFeedbackLatencyLastMs = 0;
+uint32_t pumpFeedbackLatencyMaxMs = 0;
+uint32_t pumpFeedbackLatencySampleCount = 0;
+uint32_t pumpFeedbackTimeoutCount = 0;
+uint8_t latencyTestCompletedPairs = 0;
+PulseState pulseState = PULSE_IDLE;
+RelayEventType currentEvent = EVENT_NONE;
+DiagnosticCounters eventBaseline = {};
+EventMarker marker = {};
+int lastWifiStatus = WL_IDLE_STATUS;
+bool mqttWasConnected = false;
+unsigned long bootStartedMs = 0;
+unsigned long lastUptimeTickMs = 0;
+uint64_t uptimeMilliseconds = 0;
+unsigned long lastWifiAttemptMs = 0;
+unsigned long mqttDisconnectedSinceMs = 0;
+unsigned long mqttConnectedMs = 0;
+unsigned long allI2cUnavailableSinceMs = 0;
+unsigned long lastBusRecoveryMs = 0;
+unsigned long shtResetStartedMs = 0;
+unsigned long lastShtMeasurementMs = 0;
+unsigned long lastRtcMeasurementMs = 0;
+unsigned long lastNtcMeasurementMs = 0;
+unsigned long lastPublishMs = 0;
+unsigned long lastEventPublishMs = 0;
+unsigned long lastLegacyCleanupMs = 0;
+unsigned long lastSerialMs = 0;
+unsigned long tcsMonitoringStartedMs = 0;
+unsigned long lastTcsInterruptMs = 0;
+unsigned long lastTcsStaleCheckMs = 0;
+unsigned long latestTcsMs = 0;
+unsigned long latestShtMs = 0;
+unsigned long latestRtcMs = 0;
+unsigned long latestNtcMs = 0;
+unsigned long liquidWindowStartedMs = 0;
+unsigned long fanWindowStartedMs = 0;
+uint32_t lastLiquidPulseTotal = 0;
+uint32_t lastFan1PulseTotal = 0;
+uint32_t lastFan2PulseTotal = 0;
+float liquidFilter[LIQUID_FILTER_SAMPLES] = {};
+uint8_t liquidFilterCount = 0;
+uint8_t liquidFilterIndex = 0;
+unsigned long relayOnStartedMs = 0;
+unsigned long pulseStartedMs = 0;
+unsigned long pulseReleasedMs = 0;
+unsigned long feedbackMatchedMs = 0;
+unsigned long feedbackMatchedDuringPulseMs = 0;
+unsigned long pumpMeasurementBlankingStartedMs = 0;
+unsigned long observationStartedMs = 0;
+uint8_t nextCheckpointIndex = 0;
+uint8_t legacyCleanupIndex = 0;
+unsigned long lastRemainingPublishMs = 0;
+char latencyTestProgress[40] = "IDLE";
+
 const char* optionalCredential(const char* value) {
   return value != nullptr && strlen(value) > 0 ? value : nullptr;
+}
+const char* eventName(RelayEventType event) {
+  switch (event) {
+    case EVENT_RELAY_ON_NO_PUMP: return "RELAY_ON_NO_PUMP";
+    case EVENT_RELAY_OFF_NO_PUMP: return "RELAY_OFF_NO_PUMP";
+    case EVENT_RELAY_ON_WITH_PUMP: return "RELAY_ON_WITH_PUMP";
+    case EVENT_RELAY_OFF_WITH_PUMP: return "RELAY_OFF_WITH_PUMP";
+    case EVENT_LOAD_CONNECT_RELAY_OFF: return "LOAD_CONNECT_RELAY_OFF";
+    case EVENT_LOAD_DISCONNECT_RELAY_OFF: return "LOAD_DISCONNECT_RELAY_OFF";
+    case EVENT_LOAD_CONNECT_WHILE_RELAY_ON: return "LOAD_CONNECT_WHILE_RELAY_ON";
+    case EVENT_LOAD_DISCONNECT_WHILE_RELAY_ON: return "LOAD_DISCONNECT_WHILE_RELAY_ON";
+    case EVENT_AUTO_OFF: return "AUTO_OFF";
+    case EVENT_OTA_FORCED_OFF: return "OTA_FORCED_OFF";
+    default: return "NONE";
+  }
+}
+
+const char* waterLevelName(LiquidLevel level) {
+  switch (level) {
+    case LEVEL_NO_LIQUID: return "NO_LIQUID";
+    case LEVEL_1: return "LEVEL_1";
+    case LEVEL_2: return "LEVEL_2";
+    case LEVEL_3: return "LEVEL_3";
+    case LEVEL_4: return "LEVEL_4";
+    default: return "UNKNOWN";
+  }
+}
+const char* phaseName(uint8_t phase) {
+  switch (phase) {
+    case PHASE_SETUP: return "SETUP";
+    case PHASE_WIFI: return "WIFI";
+    case PHASE_OTA: return "OTA";
+    case PHASE_MQTT: return "MQTT";
+    case PHASE_I2C: return "I2C";
+    case PHASE_TCS: return "TCS";
+    case PHASE_SHT: return "SHT";
+    case PHASE_RTC: return "RTC";
+    case PHASE_EEPROM: return "EEPROM";
+    case PHASE_WATER: return "WATER";
+    case PHASE_NTC: return "NTC";
+    case PHASE_FAN: return "FAN";
+    case PHASE_RELAY: return "RELAY";
+    case PHASE_PUBLISH: return "PUBLISH";
+    default: return "IDLE";
+  }
+}
+void copyText(char* target, size_t size, const char* source) {
+  strncpy(target, source, size - 1);
+  target[size - 1] = '\0';
+}
+void setDeviceStatus(DeviceIndex index, const char* status) {
+  if (strcmp(health[index].status, status) != 0) {
+    copyText(health[index].status, sizeof(health[index].status), status);
+    pendingFullPublish = true;
+  }
+}
+void recordDeviceError(DeviceIndex index, const char* status) {
+  health[index].errors++;
+  health[index].available = false;
+  setDeviceStatus(index, status);
+  pendingFullPublish = true;
+}
+void setPumpStatus(const char* status) {
+  copyText(pumpTestStatus, sizeof(pumpTestStatus), status);
+  pendingFullPublish = true;
+}
+void setLoopPhase(LoopPhase phase) {
+  uint8_t value = static_cast<uint8_t>(phase);
+  uint32_t word = WATCHDOG_BREADCRUMB_MAGIC |
+    (static_cast<uint32_t>(value) << 8) |
+    static_cast<uint8_t>(~value);
+  retainedPhase.word = word;
+  retainedPhase.inverseWord = ~word;
 }
 
 void waitForWatchdogSync() {
 #if defined(ARDUINO_ARCH_SAMD)
-  while (WDT->STATUS.bit.SYNCBUSY) {
-  }
+  while (WDT->STATUS.bit.SYNCBUSY) {}
 #endif
 }
-
 void enableWatchdog() {
 #if defined(ARDUINO_ARCH_SAMD)
-  GCLK->GENDIV.reg = GCLK_GENDIV_ID(2) | GCLK_GENDIV_DIV(4);
-  while (GCLK->STATUS.bit.SYNCBUSY) {
-  }
-
-  GCLK->GENCTRL.reg =
-    GCLK_GENCTRL_ID(2) |
-    GCLK_GENCTRL_SRC_OSCULP32K |
-    GCLK_GENCTRL_DIVSEL |
+  GCLK->GENDIV.reg = GCLK_GENDIV_ID(2) | GCLK_GENDIV_DIV(5);
+  while (GCLK->STATUS.bit.SYNCBUSY) {}
+  GCLK->GENCTRL.reg = GCLK_GENCTRL_ID(2) |
+    GCLK_GENCTRL_SRC_OSCULP32K | GCLK_GENCTRL_DIVSEL |
     GCLK_GENCTRL_GENEN;
-  while (GCLK->STATUS.bit.SYNCBUSY) {
-  }
-
-  GCLK->CLKCTRL.reg =
-    GCLK_CLKCTRL_ID_WDT |
-    GCLK_CLKCTRL_GEN_GCLK2 |
-    GCLK_CLKCTRL_CLKEN;
-  while (GCLK->STATUS.bit.SYNCBUSY) {
-  }
-
+  while (GCLK->STATUS.bit.SYNCBUSY) {}
+  GCLK->CLKCTRL.reg = GCLK_CLKCTRL_ID_WDT |
+    GCLK_CLKCTRL_GEN_GCLK2 | GCLK_CLKCTRL_CLKEN;
+  while (GCLK->STATUS.bit.SYNCBUSY) {}
   WDT->CTRL.reg = 0;
   waitForWatchdogSync();
   WDT->CONFIG.reg = WDT_CONFIG_PER_16K;
@@ -470,47 +496,117 @@ void enableWatchdog() {
   WDT->CTRL.reg = WDT_CTRL_ENABLE;
   waitForWatchdogSync();
 #endif
+  watchdogEnabled = true;
 }
-
 void disableWatchdog() {
 #if defined(ARDUINO_ARCH_SAMD)
   WDT->CTRL.reg &= ~WDT_CTRL_ENABLE;
   waitForWatchdogSync();
 #endif
+  watchdogEnabled = false;
 }
-
 void feedWatchdog() {
 #if defined(ARDUINO_ARCH_SAMD)
-  waitForWatchdogSync();
-  WDT->CLEAR.reg = WDT_CLEAR_CLEAR_KEY;
-  waitForWatchdogSync();
+  if (watchdogEnabled) {
+    waitForWatchdogSync();
+    WDT->CLEAR.reg = WDT_CLEAR_CLEAR_KEY;
+    waitForWatchdogSync();
+  }
 #endif
 }
-
-bool recoverAndStartI2cBus() {
-  if (i2cInitialized) {
-    Wire.end();
-    i2cInitialized = false;
+const char* decodeResetCause() {
+#if defined(ARDUINO_ARCH_SAMD)
+  uint8_t cause = PM->RCAUSE.reg;
+  if (cause & PM_RCAUSE_WDT) return "BOOT_WATCHDOG_RESET";
+  // ArduinoOTA apply is the only software-reset source in this sketch.
+  if (cause & PM_RCAUSE_SYST) return "BOOT_FIRMWARE_UPDATE";
+  if (cause & PM_RCAUSE_EXT) return "BOOT_EXTERNAL_RESET";
+  if (cause & (PM_RCAUSE_BOD33 | PM_RCAUSE_BOD12)) {
+    return "BOOT_BROWNOUT_RESET";
   }
+  if (cause & PM_RCAUSE_POR) return "BOOT_POWER_ON";
+#endif
+  return "BOOT_RESET";
+}
+const char* decodeRetainedPhase(bool watchdogReset) {
+  if (!watchdogReset) return "NOT_WATCHDOG_RESET";
+  uint32_t word = retainedPhase.word;
+  uint8_t value = static_cast<uint8_t>((word >> 8) & 0xFF);
+  if (retainedPhase.inverseWord != ~word ||
+      (word & 0xFFFF0000UL) != WATCHDOG_BREADCRUMB_MAGIC ||
+      static_cast<uint8_t>(~value) !=
+        static_cast<uint8_t>(word & 0xFF)) {
+    return "INVALID_BREADCRUMB";
+  }
+  return phaseName(value);
+}
+bool pinSupportsInterrupt(uint8_t pin) {
+  EExt_Interrupts ext = g_APinDescription[pin].ulExtInt;
+  return ext != EXTERNAL_INT_NONE && ext != EXTERNAL_INT_NMI;
+}
+uint32_t readCounter(volatile uint32_t& counter) {
+  noInterrupts();
+  uint32_t value = counter;
+  interrupts();
+  return value;
+}
+void configureSafeOutputs() {
+  digitalWrite(PIN_PUMP_RELAY, LOW);
+  pinMode(PIN_PUMP_RELAY, OUTPUT);
+  digitalWrite(PIN_FAN_PWM, HIGH);
+  pinMode(PIN_FAN_PWM, OUTPUT);
+  analogWrite(PIN_FAN_PWM, 255);
+  digitalWrite(PIN_IR_SEND, LOW);
+  pinMode(PIN_IR_SEND, OUTPUT);
+  digitalWrite(PIN_TCS_LED, LOW);
+  pinMode(PIN_TCS_LED, OUTPUT);
+  pinMode(PIN_RTC_INT, INPUT_PULLUP);
+  pinMode(PIN_TCS_INT, INPUT_PULLUP);
+  relayOn = false;
+}
 
+void liquidIsr() { liquidPulses++; }
+void tcsIsr() {
+  tcsInterruptPending = true;
+  tcsInterruptCount++;
+}
+void fan1Isr() { fan1Pulses++; }
+void fan2Isr() { fan2Pulses++; }
+
+bool consumeTcsInterrupt() {
+  noInterrupts();
+  bool pending = tcsInterruptPending;
+  tcsInterruptPending = false;
+  interrupts();
+  return pending;
+}
+void clearTcsInterruptFlags() {
+  noInterrupts();
+  tcsInterruptPending = false;
+#if defined(ARDUINO_ARCH_SAMD)
+  EExt_Interrupts ext = g_APinDescription[PIN_TCS_INT].ulExtInt;
+  if (ext != EXTERNAL_INT_NONE && ext != EXTERNAL_INT_NMI) {
+    EIC->INTFLAG.reg = 1UL << static_cast<uint8_t>(ext);
+  }
+#endif
+  interrupts();
+}
+bool recoverAndStartI2cBus() {
+  if (i2cStarted) {
+    Wire.end();
+    i2cStarted = false;
+  }
   pinMode(PIN_WIRE_SDA, INPUT_PULLUP);
   pinMode(PIN_WIRE_SCL, INPUT_PULLUP);
   delayMicroseconds(10);
-
-  if (digitalRead(PIN_WIRE_SCL) == LOW) {
-    return false;
-  }
-
-  for (uint8_t pulse = 0;
-       pulse < 9 && digitalRead(PIN_WIRE_SDA) == LOW;
-       pulse++) {
+  if (digitalRead(PIN_WIRE_SCL) == LOW) return false;
+  for (uint8_t pulse = 0; pulse < 9 && digitalRead(PIN_WIRE_SDA) == LOW; pulse++) {
     pinMode(PIN_WIRE_SCL, OUTPUT);
     digitalWrite(PIN_WIRE_SCL, LOW);
     delayMicroseconds(5);
     pinMode(PIN_WIRE_SCL, INPUT_PULLUP);
     delayMicroseconds(5);
   }
-
   pinMode(PIN_WIRE_SDA, OUTPUT);
   digitalWrite(PIN_WIRE_SDA, LOW);
   delayMicroseconds(5);
@@ -518,2905 +614,1712 @@ bool recoverAndStartI2cBus() {
   delayMicroseconds(5);
   pinMode(PIN_WIRE_SDA, INPUT_PULLUP);
   delayMicroseconds(10);
-
-  if (digitalRead(PIN_WIRE_SDA) == LOW ||
-      digitalRead(PIN_WIRE_SCL) == LOW) {
-    return false;
-  }
-
+  if (digitalRead(PIN_WIRE_SDA) == LOW || digitalRead(PIN_WIRE_SCL) == LOW) return false;
   Wire.begin();
-  i2cInitialized = true;
+  i2cStarted = true;
   return true;
 }
-
-bool probeI2cAddress(uint8_t address) {
-  if (!i2cInitialized) {
-    return false;
-  }
-
+bool probeAddress(uint8_t address) {
+  if (!i2cStarted) return false;
   Wire.beginTransmission(address);
   return Wire.endTransmission() == 0;
 }
-
-bool readI2cRegisters(uint8_t address,
-                      uint8_t startRegister,
-                      uint8_t* data,
-                      size_t length) {
-  if (!i2cInitialized || data == nullptr || length == 0) {
-    return false;
-  }
-
+bool readRegisters(uint8_t address, uint8_t start, uint8_t* data, size_t length) {
+  if (!i2cStarted || data == nullptr || length == 0) return false;
   Wire.beginTransmission(address);
-  Wire.write(startRegister);
-  if (Wire.endTransmission(false) != 0) {
-    return false;
-  }
-
+  Wire.write(start);
+  if (Wire.endTransmission(false) != 0) return false;
   size_t received = Wire.requestFrom(address, length, true);
   if (received != length) {
-    while (Wire.available()) {
-      Wire.read();
-    }
+    while (Wire.available()) Wire.read();
     return false;
   }
-
-  for (size_t index = 0; index < length; index++) {
-    if (!Wire.available()) {
-      return false;
-    }
-    data[index] = static_cast<uint8_t>(Wire.read());
+  for (size_t i = 0; i < length; i++) {
+    if (!Wire.available()) return false;
+    data[i] = static_cast<uint8_t>(Wire.read());
   }
-
   return true;
 }
-
-bool readTcsRegister(uint8_t registerAddress, uint8_t& value) {
-  return readI2cRegisters(
-    I2C_ADDRESS_TCS34725,
-    TCS34725_COMMAND_BIT | registerAddress,
-    &value,
-    1
-  );
-}
-
-uint8_t bcdToBinary(uint8_t value) {
-  return value - 6 * (value >> 4);
-}
-
-bool readRtcDateTime(DateTime& value) {
-  uint8_t registers[7] = {};
-  if (!readI2cRegisters(I2C_ADDRESS_RTC, 0x00, registers, sizeof(registers))) {
+bool writeTcsRegister(uint8_t reg, uint8_t value) {
+  if (!i2cStarted) return false;
+  Wire.beginTransmission(I2C_ADDRESS_TCS);
+  if (Wire.write(TCS34725_COMMAND_BIT | reg) != 1 || Wire.write(value) != 1) {
+    Wire.endTransmission(true);
     return false;
   }
-
+  return Wire.endTransmission(true) == 0;
+}
+bool clearTcsInterrupt() {
+  if (!i2cStarted) return false;
+  Wire.beginTransmission(I2C_ADDRESS_TCS);
+  if (Wire.write(TCS34725_COMMAND_BIT | TCS_COMMAND_CLEAR_INTERRUPT) != 1) {
+    Wire.endTransmission(true);
+    return false;
+  }
+  return Wire.endTransmission(true) == 0;
+}
+bool readTcsAtomic(TcsReading& reading, uint8_t& status) {
+  uint8_t data[9] = {};
+  if (!readRegisters(
+        I2C_ADDRESS_TCS,
+        TCS34725_COMMAND_BIT | TCS_COMMAND_AUTO_INCREMENT | TCS34725_STATUS,
+        data, sizeof(data))) {
+    return false;
+  }
+  status = data[0];
+  reading.clear = static_cast<uint16_t>(data[1]) |
+    (static_cast<uint16_t>(data[2]) << 8);
+  reading.red = static_cast<uint16_t>(data[3]) |
+    (static_cast<uint16_t>(data[4]) << 8);
+  reading.green = static_cast<uint16_t>(data[5]) |
+    (static_cast<uint16_t>(data[6]) << 8);
+  reading.blue = static_cast<uint16_t>(data[7]) |
+    (static_cast<uint16_t>(data[8]) << 8);
+  reading.lux = tcs.calculateLux(reading.red, reading.green, reading.blue);
+  return true;
+}
+void markTcsUnavailable(const char* status, bool countError) {
+  if (tcsInterruptAvailable) detachInterrupt(digitalPinToInterrupt(PIN_TCS_INT));
+  tcsInterruptAvailable = false;
+  health[DEVICE_TCS].available = false;
+  hasTcsReading = false;
+  if (countError) recordDeviceError(DEVICE_TCS, status);
+  else setDeviceStatus(DEVICE_TCS, status);
+  pendingFullPublish = true;
+}
+bool configureTcs() {
+  DeviceHealth& item = health[DEVICE_TCS];
+  item.lastAttemptMs = millis();
+  if (tcsInterruptAvailable) detachInterrupt(digitalPinToInterrupt(PIN_TCS_INT));
+  tcsInterruptAvailable = false;
+  clearTcsInterruptFlags();
+  digitalWrite(PIN_TCS_LED, LOW);
+  if (!probeAddress(I2C_ADDRESS_TCS)) {
+    markTcsUnavailable("ADDRESS_MISSING", true);
+    return false;
+  }
+  uint8_t id = 0;
+  if (!readRegisters(I2C_ADDRESS_TCS, TCS34725_COMMAND_BIT | TCS34725_ID, &id, 1)) {
+    markTcsUnavailable("ID_READ_ERROR", true);
+    return false;
+  }
+  if (id != 0x44 && id != 0x4D && id != 0x10) {
+    markTcsUnavailable("DEVICE_ID_INVALID", true);
+    return false;
+  }
+  if (!pinSupportsInterrupt(PIN_TCS_INT)) {
+    markTcsUnavailable("INTERRUPT_UNAVAILABLE", false);
+    return false;
+  }
+  if (!tcs.begin(I2C_ADDRESS_TCS, &Wire)) {
+    markTcsUnavailable("LIBRARY_BEGIN_ERROR", true);
+    return false;
+  }
+  tcs.setIntegrationTime(TCS34725_INTEGRATIONTIME_154MS);
+  tcs.setGain(TCS34725_GAIN_1X);
+  if (!writeTcsRegister(TCS34725_PERS, TCS34725_PERS_NONE)) {
+    markTcsUnavailable("PERS_WRITE_ERROR", true);
+    return false;
+  }
+  if (!clearTcsInterrupt()) {
+    markTcsUnavailable("INTERRUPT_CLEAR_ERROR", true);
+    return false;
+  }
+  tcs.setInterrupt(true);
+  uint8_t enable = 0;
+  if (!readRegisters(
+        I2C_ADDRESS_TCS, TCS34725_COMMAND_BIT | TCS34725_ENABLE, &enable, 1) ||
+      (enable & TCS34725_ENABLE_AIEN) == 0) {
+    markTcsUnavailable("INTERRUPT_ENABLE_ERROR", true);
+    return false;
+  }
+  clearTcsInterruptFlags();
+  attachInterrupt(digitalPinToInterrupt(PIN_TCS_INT), tcsIsr, FALLING);
+  tcsInterruptAvailable = true;
+  item.available = true;
+  tcsConsecutiveFailures = 0;
+  tcsMonitoringStartedMs = millis();
+  lastTcsInterruptMs = tcsMonitoringStartedMs;
+  lastTcsInterruptSeen = readCounter(tcsInterruptCount);
+  setDeviceStatus(DEVICE_TCS, "OK");
+  return true;
+}
+void recordTcsFailure(const char* status, bool transportError) {
+  if (transportError) health[DEVICE_TCS].errors++;
+  if (tcsConsecutiveFailures < 255) tcsConsecutiveFailures++;
+  setDeviceStatus(DEVICE_TCS, status);
+  if (tcsConsecutiveFailures >= TCS_FAILURE_CONFIRMATIONS) {
+    markTcsUnavailable(status, false);
+    health[DEVICE_TCS].lastAttemptMs = millis();
+  }
+}
+void updateTcs() {
+  if (!health[DEVICE_TCS].available || !tcsInterruptAvailable) return;
+  uint32_t interruptsSeen = readCounter(tcsInterruptCount);
+  if (interruptsSeen != lastTcsInterruptSeen) {
+    lastTcsInterruptSeen = interruptsSeen;
+    lastTcsInterruptMs = millis();
+  }
+  if (consumeTcsInterrupt()) {
+    TcsReading reading = {};
+    uint8_t status = 0;
+    if (!readTcsAtomic(reading, status)) {
+      recordTcsFailure("SAMPLE_READ_ERROR", true);
+      return;
+    }
+    if ((status & TCS34725_STATUS_AINT) == 0 ||
+        (status & TCS34725_STATUS_AVALID) == 0) {
+      if (!clearTcsInterrupt()) {
+        recordTcsFailure("INTERRUPT_CLEAR_ERROR", true);
+      } else {
+        recordTcsFailure("SAMPLE_FLAGS_INVALID", false);
+      }
+      return;
+    }
+    if (!clearTcsInterrupt()) {
+      recordTcsFailure("INTERRUPT_CLEAR_ERROR", true);
+      return;
+    }
+    clearTcsInterruptFlags();
+    latestTcs = reading;
+    latestTcsMs = millis();
+    hasTcsReading = true;
+    tcsConsecutiveFailures = 0;
+    setDeviceStatus(DEVICE_TCS, reading.clear >= 62258 ? "SATURATED" : "OK");
+    return;
+  }
+  unsigned long now = millis();
+  if (now - tcsMonitoringStartedMs >= TCS_STALE_MS &&
+      now - lastTcsInterruptMs >= TCS_STALE_MS &&
+      now - lastTcsStaleCheckMs >= TCS_STALE_MS) {
+    lastTcsStaleCheckMs = now;
+    uint8_t status = 0;
+    if (!readRegisters(
+          I2C_ADDRESS_TCS, TCS34725_COMMAND_BIT | TCS34725_STATUS, &status, 1)) {
+      recordTcsFailure("STALE_STATUS_READ_ERROR", true);
+    } else if ((status & TCS34725_STATUS_AINT) &&
+               (status & TCS34725_STATUS_AVALID)) {
+      noInterrupts();
+      tcsInterruptPending = true;
+      interrupts();
+    } else {
+      recordTcsFailure("DATA_STALE", false);
+    }
+  }
+}
+void updateTcsRecovery() {
+  DeviceHealth& item = health[DEVICE_TCS];
+  if (i2cStarted && !item.available && millis() - item.lastAttemptMs >= I2C_RETRY_MS) {
+    setDeviceStatus(DEVICE_TCS, "RECOVERY");
+    configureTcs();
+  }
+}
+void startSht() {
+  DeviceHealth& item = health[DEVICE_SHT];
+  item.lastAttemptMs = millis();
+  if (!probeAddress(I2C_ADDRESS_SHT)) {
+    shtState = SHT_NEEDS_INIT;
+    hasShtReading = false;
+    recordDeviceError(DEVICE_SHT, "ADDRESS_MISSING");
+    return;
+  }
+  sht.begin(Wire, I2C_ADDRESS_SHT);
+  int16_t error = sht.softReset();
+  if (error != 0) {
+    shtState = SHT_NEEDS_INIT;
+    hasShtReading = false;
+    recordDeviceError(DEVICE_SHT, "RESET_ERROR");
+    return;
+  }
+  shtResetStartedMs = millis();
+  shtState = SHT_WAIT_RESET;
+  setDeviceStatus(DEVICE_SHT, "STARTING");
+}
+void updateSht() {
+  DeviceHealth& item = health[DEVICE_SHT];
+  unsigned long now = millis();
+  if (shtState == SHT_NEEDS_INIT) {
+    if (now - item.lastAttemptMs >= I2C_RETRY_MS) {
+      setDeviceStatus(DEVICE_SHT, "RECOVERY");
+      startSht();
+    }
+    return;
+  }
+  if (shtState == SHT_WAIT_RESET) {
+    if (now - shtResetStartedMs < SHT_RESET_WAIT_MS) return;
+    uint32_t serial = 0;
+    if (sht.serialNumber(serial) != 0) {
+      shtState = SHT_NEEDS_INIT;
+      hasShtReading = false;
+      item.lastAttemptMs = now;
+      recordDeviceError(DEVICE_SHT, "SERIAL_READ_ERROR");
+      return;
+    }
+    shtState = SHT_READY;
+    item.available = true;
+    lastShtMeasurementMs = now - SHT_INTERVAL_MS;
+    setDeviceStatus(DEVICE_SHT, "OK");
+  }
+  if (shtState != SHT_READY || now - lastShtMeasurementMs < SHT_INTERVAL_MS) return;
+  lastShtMeasurementMs = now;
+  float temperature = 0.0f;
+  float humidity = 0.0f;
+  int16_t error = sht.measureHighPrecision(temperature, humidity);
+  if (error != 0 || !isfinite(temperature) || !isfinite(humidity)) {
+    shtState = SHT_NEEDS_INIT;
+    hasShtReading = false;
+    item.lastAttemptMs = now;
+    recordDeviceError(DEVICE_SHT,
+      error != 0 ? "MEASUREMENT_ERROR" : "MEASUREMENT_INVALID");
+    return;
+  }
+  latestAirTemperatureC = temperature;
+  latestHumidity = humidity;
+  latestShtMs = now;
+  hasShtReading = true;
+  item.available = true;
+  setDeviceStatus(DEVICE_SHT, humidity > 100.0f ? "OK_RH_ABOVE_100" : "OK");
+}
+uint8_t bcdToBinary(uint8_t value) { return value - 6 * (value >> 4); }
+bool readRtc(DateTime& value) {
+  uint8_t data[7] = {};
+  if (!readRegisters(I2C_ADDRESS_RTC, 0x00, data, sizeof(data))) return false;
   uint8_t hour = 0;
-  if ((registers[2] & 0x40) != 0) {
-    hour = bcdToBinary(registers[2] & 0x1F);
-    bool afternoon = (registers[2] & 0x20) != 0;
-    if (hour == 12) {
-      hour = 0;
-    }
-    if (afternoon) {
-      hour += 12;
-    }
+  if (data[2] & 0x40) {
+    hour = bcdToBinary(data[2] & 0x1F);
+    if (hour == 12) hour = 0;
+    if (data[2] & 0x20) hour += 12;
   } else {
-    hour = bcdToBinary(registers[2] & 0x3F);
+    hour = bcdToBinary(data[2] & 0x3F);
   }
-
   DateTime candidate(
-    bcdToBinary(registers[6]) + 2000U,
-    bcdToBinary(registers[5] & 0x7F),
-    bcdToBinary(registers[4] & 0x3F),
-    hour,
-    bcdToBinary(registers[1] & 0x7F),
-    bcdToBinary(registers[0] & 0x7F)
+    bcdToBinary(data[6]) + 2000U, bcdToBinary(data[5] & 0x7F),
+    bcdToBinary(data[4] & 0x3F), hour,
+    bcdToBinary(data[1] & 0x7F), bcdToBinary(data[0] & 0x7F)
   );
-
-  if (!candidate.isValid() ||
-      candidate.hour() > 23 ||
-      candidate.minute() > 59 ||
-      candidate.second() > 59) {
-    return false;
-  }
-
+  if (!candidate.isValid()) return false;
   value = candidate;
   return true;
 }
-
-bool pinSupportsExternalInterrupt(uint8_t pin) {
-  EExt_Interrupts extInt = g_APinDescription[pin].ulExtInt;
-  return extInt != EXTERNAL_INT_NONE && extInt != EXTERNAL_INT_NMI;
-}
-
-void liquidPulseIsr() {
-  liquidPulseCount++;
-}
-void fan1TachIsr() {
-  fan1PulseCount++;
-}
-
-void fan2TachIsr() {
-  fan2PulseCount++;
-}
-
-void tcsDataReadyIsr() {
-  tcsInterruptPending = true;
-}
-
-void rtcAlarmIsr() {
-  rtcAlarmInterruptPending = true;
-}
-
-unsigned long readPulseCount() {
-  noInterrupts();
-  unsigned long pulses = liquidPulseCount;
-  interrupts();
-  return pulses;
-}
-
-bool tcsInterruptIsPending() {
-  noInterrupts();
-  bool pending = tcsInterruptPending;
-  interrupts();
-  return pending;
-}
-
-void clearTcsInterruptPending() {
-  noInterrupts();
-  tcsInterruptPending = false;
-  interrupts();
-}
-
-bool consumeRtcAlarmInterrupt() {
-  noInterrupts();
-  bool pending = rtcAlarmInterruptPending;
-  rtcAlarmInterruptPending = false;
-  interrupts();
-  return pending;
-}
-
-void clearRtcAlarmInterruptPending() {
-  noInterrupts();
-  rtcAlarmInterruptPending = false;
-  interrupts();
-}
-
-bool attachRtcAlarmInterrupt() {
-  clearRtcAlarmInterruptPending();
-  if (digitalRead(PIN_RTC_INT) == LOW) {
-    return false;
-  }
-
-  attachInterrupt(PIN_RTC_INT, rtcAlarmIsr, FALLING);
-  rtcInterruptAvailable = true;
+bool readRtcLostPower(bool& lostPower) {
+  uint8_t status = 0;
+  if (!readRegisters(I2C_ADDRESS_RTC, 0x0F, &status, 1)) return false;
+  lostPower = (status & 0x80) != 0;
   return true;
 }
-
-void setRtcStatus(const char* status) {
-  rtcStatus = status;
-  pendingRtcStatusPublish = true;
-
-  if (Serial) {
-    Serial.print(F("RTC,status="));
-    Serial.println(rtcStatus);
+bool configureRtc() {
+  DeviceHealth& item = health[DEVICE_RTC];
+  item.lastAttemptMs = millis();
+  if (!probeAddress(I2C_ADDRESS_RTC)) {
+    hasRtcReading = false;
+    recordDeviceError(DEVICE_RTC, "ADDRESS_MISSING");
+    return false;
   }
+  if (!rtc.begin(&Wire)) {
+    hasRtcReading = false;
+    recordDeviceError(DEVICE_RTC, "LIBRARY_BEGIN_ERROR");
+    return false;
+  }
+  DateTime now;
+  if (!readRtc(now)) {
+    hasRtcReading = false;
+    recordDeviceError(DEVICE_RTC, "REGISTER_READ_ERROR");
+    return false;
+  }
+  bool lostPower = false;
+  if (!readRtcLostPower(lostPower)) {
+    hasRtcReading = false;
+    recordDeviceError(DEVICE_RTC, "STATUS_READ_ERROR");
+    return false;
+  }
+  item.available = true;
+  latestRtcMs = millis();
+  hasRtcReading = true;
+  snprintf(latestRtcTime, sizeof(latestRtcTime), "%02u:%02u", now.hour(), now.minute());
+  setDeviceStatus(DEVICE_RTC, lostPower ? "TIME_INVALID_LOST_POWER" : "OK");
+  return true;
 }
-
-void setRtcAvailable(bool available, const char* unavailableStatus = nullptr) {
-  if (rtcAvailable != available) {
-    rtcAvailable = available;
-    pendingSensorRepublish = true;
-  }
-
-  if (!available) {
-    detachInterrupt(PIN_RTC_INT);
-    rtcInterruptAvailable = false;
-    rtcAlarmsConfigured = false;
-    lastSyncedUtcEpoch = 0;
-    ntpSyncState = NTP_WAITING_FOR_WIFI;
-    if (unavailableStatus != nullptr) {
-      setRtcStatus(unavailableStatus);
+void updateRtc() {
+  DeviceHealth& item = health[DEVICE_RTC];
+  unsigned long nowMs = millis();
+  if (!item.available) {
+    if (i2cStarted && nowMs - item.lastAttemptMs >= I2C_RETRY_MS) {
+      setDeviceStatus(DEVICE_RTC, "RECOVERY");
+      configureRtc();
     }
-  }
-}
-
-void setTcsAvailable(bool available) {
-  if (tcsAvailable == available) {
     return;
   }
-
-  tcsAvailable = available;
-  pendingSensorRepublish = true;
-
-  if (!available) {
-    detachInterrupt(PIN_TCS_INT);
-    tcsInterruptAvailable = false;
-    hasTcsReading = false;
-    lampVerificationPending = false;
-    setLampActualState("UNKNOWN");
-  }
-}
-
-void setLampExpectedState(const char* state) {
-  lampExpectedState = state;
-  pendingLampExpectedStatePublish = true;
-
-  if (Serial) {
-    Serial.print(F("IR,lamp_expected_state="));
-    Serial.println(lampExpectedState);
-  }
-}
-
-void setLampActualState(const char* state) {
-  lampActualState = state;
-  pendingLampActualStatePublish = true;
-
-  if (Serial) {
-    Serial.print(F("TCS,lamp_actual_state="));
-    Serial.println(lampActualState);
-  }
-}
-
-void setSht45Available(bool available) {
-  if (sht45Available == available) {
+  if (nowMs - lastRtcMeasurementMs < RTC_INTERVAL_MS) return;
+  lastRtcMeasurementMs = nowMs;
+  DateTime now;
+  if (!readRtc(now)) {
+    hasRtcReading = false;
+    recordDeviceError(DEVICE_RTC, "REGISTER_READ_ERROR");
+    item.lastAttemptMs = nowMs;
     return;
   }
+  bool lostPower = false;
+  if (!readRtcLostPower(lostPower)) {
+    hasRtcReading = false;
+    recordDeviceError(DEVICE_RTC, "STATUS_READ_ERROR");
+    item.lastAttemptMs = nowMs;
+    return;
+  }
+  snprintf(latestRtcTime, sizeof(latestRtcTime), "%02u:%02u", now.hour(), now.minute());
+  latestRtcMs = nowMs;
+  hasRtcReading = true;
+  setDeviceStatus(DEVICE_RTC, lostPower ? "TIME_INVALID_LOST_POWER" : "OK");
+}
+bool markerValid(const EventMarker& value) {
+  return value.magic == EVENT_MARKER_MAGIC &&
+    value.version == EVENT_MARKER_VERSION &&
+    value.length == sizeof(EventMarker);
+}
+void defaultMarker() {
+  memset(&marker, 0, sizeof(marker));
+  marker.magic = EVENT_MARKER_MAGIC;
+  marker.version = EVENT_MARKER_VERSION;
+  marker.length = sizeof(EventMarker);
+}
+bool writeMarker() {
+  if (!health[DEVICE_EEPROM].available) {
+    eventMarkerPersisted = false;
+    return false;
+  }
+  uint8_t error = at24c32.write(
+    EVENT_MARKER_OFFSET, reinterpret_cast<uint8_t*>(&marker), sizeof(marker));
+  if (error != 0) {
+    eventMarkerPersisted = false;
+    recordDeviceError(DEVICE_EEPROM, "EVENT_WRITE_ERROR");
+    return false;
+  }
+  eventMarkerPersisted = true;
+  setDeviceStatus(DEVICE_EEPROM, marker.open ? "EVENT_MARKED" : "OK");
+  return true;
+}
+const char* resetEventStatus(RelayEventType event, bool markedRelayOn) {
+  if (event == EVENT_LOAD_CONNECT_RELAY_OFF ||
+      event == EVENT_LOAD_CONNECT_WHILE_RELAY_ON) return "RESET_DURING_LOAD_CONNECT";
+  if (event == EVENT_LOAD_DISCONNECT_RELAY_OFF ||
+      event == EVENT_LOAD_DISCONNECT_WHILE_RELAY_ON) return "RESET_DURING_LOAD_DISCONNECT";
+  return markedRelayOn ? "RESET_DURING_RELAY_ON" : "RESET_DURING_RELAY_OFF";
+}
+bool configureEeprom() {
+  DeviceHealth& item = health[DEVICE_EEPROM];
+  item.lastAttemptMs = millis();
+  if (!probeAddress(I2C_ADDRESS_EEPROM)) {
+    recordDeviceError(DEVICE_EEPROM, "ADDRESS_MISSING");
+    return false;
+  }
+  if (at24c32.begin(JC_EEPROM::twiClock100kHz) != 0) {
+    recordDeviceError(DEVICE_EEPROM, "BEGIN_ERROR");
+    return false;
+  }
+  item.available = true;
 
-  sht45Available = available;
-  pendingSht45Publish = true;
+  if (eepromBootLoaded) {
+    if (!writeMarker()) {
+      return false;
+    }
+    setDeviceStatus(DEVICE_EEPROM, marker.open ? "EVENT_MARKED" : "OK");
+    return true;
+  }
+
+  EventMarker stored = {};
+  uint8_t error = at24c32.read(
+    EVENT_MARKER_OFFSET, reinterpret_cast<uint8_t*>(&stored), sizeof(stored));
+  if (error != 0) {
+    recordDeviceError(DEVICE_EEPROM, "EVENT_READ_ERROR");
+    return false;
+  }
+  if (!markerValid(stored)) {
+    defaultMarker();
+    bootCount = 1;
+    marker.bootCount = bootCount;
+    eepromBootLoaded = true;
+    if (!writeMarker()) {
+      return false;
+    }
+    setDeviceStatus(DEVICE_EEPROM, "EVENT_MARKER_INITIALIZED");
+    return true;
+  }
+
+  marker = stored;
+  bootCount = marker.bootCount + 1;
+  relayEventSequence = marker.sequence;
+  if (marker.open) {
+    copyText(bootEventStatus, sizeof(bootEventStatus),
+      resetEventStatus(
+        static_cast<RelayEventType>(marker.eventType),
+        marker.relayState != 0));
+    setPumpStatus(bootEventStatus);
+  }
+  marker.bootCount = bootCount;
+  marker.open = 0;
+  marker.relayState = 0;
+  eepromBootLoaded = true;
+  if (!writeMarker()) {
+    return false;
+  }
+  setDeviceStatus(DEVICE_EEPROM, "OK");
+  return true;
+}
+void updateEepromRecovery() {
+  DeviceHealth& item = health[DEVICE_EEPROM];
+  if (i2cStarted && !item.available && millis() - item.lastAttemptMs >= I2C_RETRY_MS) {
+    setDeviceStatus(DEVICE_EEPROM, "RECOVERY");
+    configureEeprom();
+  }
 }
 
-void setSht45Status(const char* status, int16_t error = 0) {
-  char nextStatus[sizeof(sht45Status)] = {};
-  if (error == 0) {
-    snprintf(nextStatus, sizeof(nextStatus), "%s", status);
+void configureLiquidAndFans() {
+  pinMode(PIN_LIQUID_SENSOR, INPUT_PULLUP);
+  liquidInterruptAvailable = pinSupportsInterrupt(PIN_LIQUID_SENSOR);
+  if (liquidInterruptAvailable) {
+    attachInterrupt(digitalPinToInterrupt(PIN_LIQUID_SENSOR), liquidIsr, FALLING);
+    copyText(waterStatus, sizeof(waterStatus), "STARTING");
   } else {
-    snprintf(nextStatus, sizeof(nextStatus), "%s_%d", status, error);
+    copyText(waterStatus, sizeof(waterStatus), "INTERRUPT_UNAVAILABLE");
   }
-
-  if (strcmp(sht45Status, nextStatus) == 0) {
-    return;
+  pinMode(PIN_FAN1_TACH, INPUT_PULLUP);
+  pinMode(PIN_FAN2_TACH, INPUT_PULLUP);
+  fanInterruptsAvailable =
+    pinSupportsInterrupt(PIN_FAN1_TACH) && pinSupportsInterrupt(PIN_FAN2_TACH);
+  if (fanInterruptsAvailable) {
+    attachInterrupt(digitalPinToInterrupt(PIN_FAN1_TACH), fan1Isr, FALLING);
+    attachInterrupt(digitalPinToInterrupt(PIN_FAN2_TACH), fan2Isr, FALLING);
+    copyText(fanStatus, sizeof(fanStatus), "STOPPED_EXPECTED");
+  } else {
+    copyText(fanStatus, sizeof(fanStatus), "INTERRUPT_UNAVAILABLE");
   }
-
-  snprintf(sht45Status, sizeof(sht45Status), "%s", nextStatus);
-  pendingSht45Publish = true;
-
-  if (Serial) {
-    Serial.print(F("SHT45,status="));
-    Serial.println(sht45Status);
-  }
+  liquidWindowStartedMs = fanWindowStartedMs = millis();
+  lastLiquidPulseTotal = readCounter(liquidPulses);
+  lastFan1PulseTotal = readCounter(fan1Pulses);
+  lastFan2PulseTotal = readCounter(fan2Pulses);
 }
-
-void printSht45Error(const __FlashStringHelper* operation, int16_t error) {
-  if (!Serial) {
-    return;
-  }
-
-  char errorMessage[64] = {};
-  errorToString(error, errorMessage, sizeof(errorMessage));
-  Serial.print(F("SHT45,operation="));
-  Serial.print(operation);
-  Serial.print(F(",error="));
-  Serial.print(error);
-  Serial.print(F(",message="));
-  Serial.println(errorMessage);
-}
-
-bool queueIrToggle(PendingIrAction action) {
-  if (pendingIrAction != IR_ACTION_NONE) {
-    setLampExpectedState("UNKNOWN");
-    if (Serial) {
-      Serial.println(F("IR toggle not queued: send queue already occupied."));
+float absoluteFloat(float value) { return value < 0.0f ? -value : value; }
+LiquidLevel classifyWater(float frequency) {
+  const LevelDefinition* best = &LEVELS[0];
+  float bestPercent = absoluteFloat((frequency - best->nominalHz) * 100.0f / best->nominalHz);
+  for (uint8_t i = 1; i < sizeof(LEVELS) / sizeof(LEVELS[0]); i++) {
+    float percent = absoluteFloat(
+      (frequency - LEVELS[i].nominalHz) * 100.0f / LEVELS[i].nominalHz);
+    if (percent < bestPercent) {
+      best = &LEVELS[i];
+      bestPercent = percent;
     }
-    return false;
   }
-
-  pendingIrAction = action;
-  return true;
+  return bestPercent <= LEVEL_TOLERANCE_PERCENT ? best->level : LEVEL_UNKNOWN;
 }
-
-float absoluteFloat(float value) {
-  return value < 0.0f ? -value : value;
-}
-
-float clampToZero(float value) {
-  return value < 0.0f ? 0.0f : value;
-}
-
-float deviationPercent(float measuredHz, float nominalHz) {
-  if (nominalHz <= 0.0f) {
-    return 0.0f;
+void updateWater() {
+  if (!liquidInterruptAvailable) return;
+  unsigned long now = millis();
+  unsigned long elapsed = now - liquidWindowStartedMs;
+  if (elapsed < LIQUID_WINDOW_MS) return;
+  uint32_t total = readCounter(liquidPulses);
+  uint32_t pulses = total - lastLiquidPulseTotal;
+  lastLiquidPulseTotal = total;
+  liquidWindowStartedMs = now;
+  if (pulses == 0) {
+    bool changed = latestWaterLevel != LEVEL_UNKNOWN;
+    latestWaterLevel = LEVEL_UNKNOWN;
+    hasLiquidReading = true;
+    liquidFilterCount = 0;
+    liquidFilterIndex = 0;
+    copyText(waterStatus, sizeof(waterStatus), "SIGNAL_LOST");
+    if (changed) pendingWaterUnknown = true;
+    return;
   }
-  return ((measuredHz - nominalHz) * 100.0f) / nominalHz;
-}
-
-void addFilterSample(float frequencyHz) {
-  filterSamples[filterIndex] = frequencyHz;
-  filterIndex = (filterIndex + 1) % FILTER_SAMPLE_COUNT;
-  if (filterCount < FILTER_SAMPLE_COUNT) {
-    filterCount++;
-  }
-}
-
-float filteredFrequencyHz() {
-  if (filterCount == 0) {
-    return 0.0f;
-  }
-
+  float frequency = static_cast<float>(pulses) * 1000.0f / elapsed;
+  liquidFilter[liquidFilterIndex] = frequency;
+  liquidFilterIndex = (liquidFilterIndex + 1) % LIQUID_FILTER_SAMPLES;
+  if (liquidFilterCount < LIQUID_FILTER_SAMPLES) liquidFilterCount++;
   float sum = 0.0f;
-  for (uint8_t i = 0; i < filterCount; i++) {
-    sum += filterSamples[i];
+  for (uint8_t i = 0; i < liquidFilterCount; i++) sum += liquidFilter[i];
+  latestWaterFrequencyHz = sum / liquidFilterCount;
+  LiquidLevel previous = latestWaterLevel;
+  latestWaterLevel = classifyWater(latestWaterFrequencyHz);
+  hasLiquidReading = true;
+  copyText(waterStatus, sizeof(waterStatus),
+    latestWaterLevel == LEVEL_UNKNOWN ? "UNCLASSIFIED" : "OK");
+  if (latestWaterLevel == LEVEL_UNKNOWN && previous != LEVEL_UNKNOWN) {
+    pendingWaterUnknown = true;
   }
-  return sum / static_cast<float>(filterCount);
 }
-
-Classification classifyFrequency(float frequencyHz) {
-  const LevelDefinition* bestDefinition = &LEVEL_DEFINITIONS[0];
-  float bestAbsDeviation = absoluteFloat(deviationPercent(frequencyHz, bestDefinition->nominalFrequencyHz));
-
-  for (uint8_t i = 1; i < LEVEL_DEFINITION_COUNT; i++) {
-    float currentAbsDeviation = absoluteFloat(
-      deviationPercent(frequencyHz, LEVEL_DEFINITIONS[i].nominalFrequencyHz)
-    );
-    if (currentAbsDeviation < bestAbsDeviation) {
-      bestDefinition = &LEVEL_DEFINITIONS[i];
-      bestAbsDeviation = currentAbsDeviation;
-    }
-  }
-
-  Classification result;
-  result.level = bestAbsDeviation <= LEVEL_TOLERANCE_PERCENT ? bestDefinition->level : LEVEL_UNKNOWN;
-  result.name = result.level == LEVEL_UNKNOWN ? "UNKNOWN" : bestDefinition->name;
-  result.nominalFrequencyHz = bestDefinition->nominalFrequencyHz;
-  result.deviationPercent = deviationPercent(frequencyHz, bestDefinition->nominalFrequencyHz);
-  result.withinTolerance = result.level != LEVEL_UNKNOWN;
-  result.hasWaterHeight = false;
-  result.waterHeightMm = 0.0f;
-
-  if (result.withinTolerance) {
-    if (bestDefinition->level == LEVEL_NO_LIQUID) {
-      result.hasWaterHeight = true;
-    } else if (bestDefinition->hasDepth) {
-      result.hasWaterHeight = true;
-      result.waterHeightMm = clampToZero(SENSOR_TOP_TO_TANK_BOTTOM_MM - bestDefinition->depthFromTopMm);
-    }
-  }
-
-  return result;
-}
-
-void setNtcResult(bool valid, const char* status) {
-  hasNtcReading = valid;
-  ntcFault = !valid;
-  ntcStatus = status;
-  pendingNtcPublish = true;
-}
-
-float readAverageNtcRawAdc() {
-  uint32_t rawSum = 0;
-  for (uint8_t sample = 0; sample < NTC_RAW_SAMPLE_COUNT; sample++) {
-    rawSum += static_cast<uint16_t>(analogRead(PIN_NTC));
+float averageNtcRaw() {
+  uint32_t sum = 0;
+  for (uint8_t i = 0; i < NTC_RAW_SAMPLES; i++) {
+    sum += static_cast<uint16_t>(analogRead(PIN_NTC));
     delayMicroseconds(250);
   }
-  return static_cast<float>(rawSum) / NTC_RAW_SAMPLE_COUNT;
+  return static_cast<float>(sum) / NTC_RAW_SAMPLES;
 }
-
-void updateNtcMeasurement() {
-  unsigned long nowMs = millis();
-  if (ntcMeasurementCompletedOnce &&
-      nowMs - lastNtcMeasurementMs < NTC_MEASUREMENT_INTERVAL_MS) {
+void updateNtc(bool forceNow = false) {
+  if (pumpMeasurementBlankingActive) return;
+  unsigned long now = millis();
+  if (!forceNow && lastNtcMeasurementMs != 0 &&
+      now - lastNtcMeasurementMs < NTC_INTERVAL_MS) return;
+  lastNtcMeasurementMs = now;
+  float raw = averageNtcRaw();
+  if (raw <= NTC_RAIL_FAULT || raw >= NTC_ADC_MAX - NTC_RAIL_FAULT) {
+    hasNtcReading = false;
+    copyText(ntcStatus, sizeof(ntcStatus), "OPEN_OR_SHORT");
     return;
   }
-
-  ntcMeasurementCompletedOnce = true;
-  lastNtcMeasurementMs = nowMs;
-  latestNtcRawAdc = readAverageNtcRawAdc();
-
-  if (latestNtcRawAdc <= NTC_RAIL_FAULT_COUNT) {
-    setNtcResult(false, "SHORT_TO_GND_OR_OPEN_UPPER");
-  } else if (latestNtcRawAdc >= NTC_ADC_MAX_COUNT - NTC_RAIL_FAULT_COUNT) {
-    setNtcResult(false, "OPEN_NTC_OR_SHORT_TO_3V3");
+  float kelvin = static_cast<float>(waterThermistor.readKelvin());
+  float celsius = kelvin - 273.15f;
+  if (!isfinite(kelvin) || kelvin <= 0.0f ||
+      celsius < NTC_MIN_C || celsius > NTC_MAX_C) {
+    hasNtcReading = false;
+    copyText(ntcStatus, sizeof(ntcStatus), "MEASUREMENT_INVALID");
+    return;
+  }
+  latestWaterTemperatureC = celsius;
+  latestNtcMs = now;
+  hasNtcReading = true;
+  copyText(ntcStatus, sizeof(ntcStatus), "OK");
+}
+void updateFans() {
+  if (!fanInterruptsAvailable) return;
+  unsigned long now = millis();
+  unsigned long elapsed = now - fanWindowStartedMs;
+  if (elapsed < FAN_WINDOW_MS) return;
+  uint32_t total1 = readCounter(fan1Pulses);
+  uint32_t total2 = readCounter(fan2Pulses);
+  uint32_t pulses1 = total1 - lastFan1PulseTotal;
+  uint32_t pulses2 = total2 - lastFan2PulseTotal;
+  lastFan1PulseTotal = total1;
+  lastFan2PulseTotal = total2;
+  fanWindowStartedMs = now;
+  if (pumpMeasurementBlankingActive) {
+    latestFan1Rpm = 0.0f;
+    latestFan2Rpm = 0.0f;
+    copyText(fanStatus, sizeof(fanStatus), "PUMP_SWITCH_BLANKING");
+    return;
+  }
+  latestFan1Rpm = static_cast<float>(pulses1) * 60000.0f /
+    (FAN_PULSES_PER_REVOLUTION * elapsed);
+  latestFan2Rpm = static_cast<float>(pulses2) * 60000.0f /
+    (FAN_PULSES_PER_REVOLUTION * elapsed);
+  if (pulses1 + pulses2 > 0) {
+    unexpectedTachPulses += pulses1 + pulses2;
+    copyText(fanStatus, sizeof(fanStatus), "UNEXPECTED_FAN_ACTIVITY");
   } else {
-    latestWaterTemperatureK = static_cast<float>(waterThermistor.readKelvin());
-    latestWaterTemperatureC = latestWaterTemperatureK - 273.15f;
-    latestWaterTemperatureF = latestWaterTemperatureC * 1.8f + 32.0f;
-
-    bool conversionValid =
-      isfinite(latestWaterTemperatureK) && latestWaterTemperatureK > 0.0f;
-    bool plausible =
-      conversionValid &&
-      latestWaterTemperatureC >= NTC_MIN_PLAUSIBLE_C &&
-      latestWaterTemperatureC <= NTC_MAX_PLAUSIBLE_C;
-    setNtcResult(
-      plausible,
-      !conversionValid ? "CONVERSION_ERROR" :
-      (plausible ? "OK" : "IMPLAUSIBLE_TEMPERATURE")
-    );
-  }
-
-  if (Serial) {
-    Serial.print(F("NTC,status="));
-    Serial.print(ntcStatus);
-    Serial.print(F(",raw_adc="));
-    Serial.print(latestNtcRawAdc, 1);
-    if (hasNtcReading) {
-      Serial.print(F(",temperature_c="));
-      Serial.print(latestWaterTemperatureC, 1);
-      Serial.print(F(",temperature_f="));
-      Serial.print(latestWaterTemperatureF, 1);
-      Serial.print(F(",temperature_k="));
-      Serial.println(latestWaterTemperatureK, 1);
-    } else {
-      Serial.println(F(",temperature=unavailable"));
-    }
+    copyText(fanStatus, sizeof(fanStatus), "STOPPED_EXPECTED");
   }
 }
-
-void publishNtcValues(bool force) {
-  if (!mqtt.isConnected()) {
-    return;
-  }
-
-  waterTempFaultSensor.setState(ntcFault, force);
-  waterTempStatusSensor.setValue(ntcStatus);
-  if (hasNtcReading && !ntcFault) {
-    waterTemperatureCSensor.setValue(latestWaterTemperatureC, force);
-    waterTemperatureFSensor.setValue(latestWaterTemperatureF, force);
-    waterTemperatureKSensor.setValue(latestWaterTemperatureK, force);
-  }
-  pendingNtcPublish = false;
+DiagnosticCounters snapshotCounters() {
+  return {
+    health[DEVICE_TCS].errors,
+    health[DEVICE_SHT].errors,
+    health[DEVICE_RTC].errors,
+    health[DEVICE_EEPROM].errors,
+    i2cBusRecoveryCount,
+    wifiDisconnectCount,
+    mqttDisconnectCount,
+    mqttRecoveryCount,
+    unexpectedTachPulses
+  };
 }
-
-void updateNtcPublish() {
-  if (pendingNtcPublish) {
-    publishNtcValues(true);
-  }
+uint32_t counterDelta(const DiagnosticCounters& before, const DiagnosticCounters& after) {
+  return (after.tcs - before.tcs) +
+    (after.sht - before.sht) +
+    (after.rtc - before.rtc) +
+    (after.eeprom - before.eeprom) +
+    (after.busRecoveries - before.busRecoveries) +
+    (after.wifiDisconnects - before.wifiDisconnects) +
+    (after.mqttDisconnects - before.mqttDisconnects) +
+    (after.mqttRecoveries - before.mqttRecoveries) +
+    (after.unexpectedTachPulses - before.unexpectedTachPulses);
 }
-bool eepromAddressResponds() {
-  Wire.beginTransmission(I2C_ADDRESS_EEPROM);
-  return Wire.endTransmission() == 0;
-}
-
-void setEepromStatus(const char* status) {
-  strncpy(eepromStatus, status, sizeof(eepromStatus) - 1);
-  eepromStatus[sizeof(eepromStatus) - 1] = '\0';
-  pendingEepromPublish = true;
-
-  if (Serial) {
-    Serial.print(F("EEPROM,status="));
-    Serial.println(eepromStatus);
-  }
-}
-
-void setEepromAvailable(bool available) {
-  eepromAvailable = available;
-  pendingEepromPublish = true;
-}
-
-bool validateEepromHeader(
-  const EepromBlobHeader& header,
-  uint32_t expectedMagic,
-  uint16_t expectedLength
-) {
-  return header.magic == expectedMagic &&
-    header.version == EEPROM_BLOB_VERSION &&
-    header.length == expectedLength;
-}
-
-void loadDefaultPersistentConfig() {
-  fanMode = FAN_MODE_MANUAL;
-  selectedFanPercent = 0;
-  fanMinEffectivePercent = FAN_MIN_EFFECTIVE_PERCENT;
-  fanAutoFallback = false;
-  fanAutoTargetPercent = 0;
-  pumpEnableRequested = false;
-  pumpEnablePersistentRequest = false;
-  pumpSensorFailureOverride = false;
-  pumpWaterConfirmed = false;
-  firstPumpWaterCheckDone = false;
-  pendingPumpPublish = true;
-  applyCurrentFanMode();
-}
-
-PersistentConfigBlob makePersistentConfigBlob() {
-  PersistentConfigBlob blob = {};
-  blob.header.magic = EEPROM_CONFIG_MAGIC;
-  blob.header.version = EEPROM_BLOB_VERSION;
-  blob.header.length = sizeof(PersistentConfigBlob);
-  blob.fanMode = static_cast<uint8_t>(fanMode);
-  blob.manualPercent = selectedFanPercent;
-  blob.minimumPwmPercent = fanMinEffectivePercent;
-  blob.pumpEnableRequested = pumpEnablePersistentRequest ? 1 : 0;
-  memset(blob.reserved, 0, sizeof(blob.reserved));
-  return blob;
-}
-
-bool applyPersistentConfigBlob(const PersistentConfigBlob& blob) {
-  if (!validateEepromHeader(blob.header, EEPROM_CONFIG_MAGIC, sizeof(PersistentConfigBlob))) {
+bool persistEventMarker(
+    RelayEventType event, bool oldContext, bool newContext, bool relayState) {
+  relayEventSequence++;
+  marker.magic = EVENT_MARKER_MAGIC;
+  marker.version = EVENT_MARKER_VERSION;
+  marker.length = sizeof(EventMarker);
+  marker.bootCount = bootCount;
+  marker.sequence = relayEventSequence;
+  marker.open = 1;
+  marker.eventType = static_cast<uint8_t>(event);
+  marker.relayState = relayState ? 1 : 0;
+  marker.oldContext = oldContext ? 1 : 0;
+  marker.newContext = newContext ? 1 : 0;
+  marker.pulseTarget = pulseTargetOn ? 1 : 0;
+  marker.feedbackKnown = pumpFeedbackKnown ? 1 : 0;
+  marker.feedbackState = pumpFeedbackOn ? 1 : 0;
+  marker.pulsePhase = relayState
+    ? static_cast<uint8_t>(PULSE_PRESSING)
+    : static_cast<uint8_t>(pulseState);
+  if (!writeMarker()) {
+    setPumpStatus("EVENT_UNPERSISTED");
     return false;
   }
-
-  fanMinEffectivePercent = blob.minimumPwmPercent >= 1 && blob.minimumPwmPercent <= 100
-    ? blob.minimumPwmPercent
-    : FAN_MIN_EFFECTIVE_PERCENT;
-  selectedFanPercent = blob.manualPercent <= 100 ? blob.manualPercent : 0;
-  selectedFanPercent = normalizeFanPercent(selectedFanPercent);
-  fanMode = blob.fanMode == static_cast<uint8_t>(FAN_MODE_AUTO)
-    ? FAN_MODE_AUTO
-    : FAN_MODE_MANUAL;
-  pumpEnablePersistentRequest = blob.pumpEnableRequested == 1;
-  pumpEnableRequested = pumpEnablePersistentRequest;
-  pumpSensorFailureOverride = false;
-  pumpWaterConfirmed = false;
-  firstPumpWaterCheckDone = false;
-  applyCurrentFanMode();
-  pendingFanPublish = true;
-  pendingPumpPublish = true;
   return true;
 }
-
-bool writePersistentConfig(const char* reason) {
-  if (!eepromAvailable) {
-    setEepromStatus("EEPROM_UNAVAILABLE");
-    return false;
-  }
-
-  PersistentConfigBlob blob = makePersistentConfigBlob();
-  uint8_t status = at24c32.write(
-    EEPROM_CONFIG_OFFSET,
-    reinterpret_cast<uint8_t*>(&blob),
-    sizeof(blob)
-  );
-  if (status == 0) {
-    setEepromAvailable(true);
-    eepromWriteCount++;
-    eepromConfigValid = true;
-    setEepromStatus(reason);
-  } else {
-    setEepromAvailable(false);
-    eepromConfigValid = false;
-    setEepromStatus("CONFIG_WRITE_ERROR");
-  }
-  pendingEepromPublish = true;
-  return status == 0;
+void closeMarkerIfRelayOff() {
+  if (relayOn || !health[DEVICE_EEPROM].available) return;
+  marker.open = 0;
+  marker.relayState = 0;
+  writeMarker();
 }
-
-bool readPersistentConfig(bool applyConfig) {
-  if (!eepromAvailable) {
-    setEepromStatus("EEPROM_UNAVAILABLE");
-    return false;
-  }
-
-  PersistentConfigBlob blob = {};
-  uint8_t status = at24c32.read(
-    EEPROM_CONFIG_OFFSET,
-    reinterpret_cast<uint8_t*>(&blob),
-    sizeof(blob)
-  );
-  if (status != 0) {
-    setEepromAvailable(false);
-    eepromConfigValid = false;
-    setEepromStatus("CONFIG_READ_ERROR");
-    pendingEepromPublish = true;
-    return false;
-  }
-
-  setEepromAvailable(true);
-  bool valid = validateEepromHeader(blob.header, EEPROM_CONFIG_MAGIC, sizeof(PersistentConfigBlob));
-  eepromConfigValid = valid;
-
-  if (valid && applyConfig) {
-    applyPersistentConfigBlob(blob);
-    setEepromStatus("CONFIG_LOADED");
-  } else if (valid) {
-    setEepromStatus("CONFIG_VALID");
-  } else {
-    setEepromStatus("CONFIG_INVALID_DEFAULTS");
-  }
-
-  pendingEepromPublish = true;
-  return valid;
-}
-
-bool writePersistentRuntime() {
-  if (!eepromAvailable) {
-    setEepromStatus("EEPROM_UNAVAILABLE");
-    return false;
-  }
-
-  PersistentRuntimeBlob blob = {};
-  blob.header.magic = EEPROM_RUNTIME_MAGIC;
-  blob.header.version = EEPROM_BLOB_VERSION;
-  blob.header.length = sizeof(PersistentRuntimeBlob);
-  blob.bootCount = eepromBootCount;
-  uint8_t status = at24c32.write(
-    EEPROM_RUNTIME_OFFSET,
-    reinterpret_cast<uint8_t*>(&blob),
-    sizeof(blob)
-  );
-  if (status == 0) {
-    setEepromAvailable(true);
-    eepromWriteCount++;
-    setEepromStatus("RUNTIME_SAVED");
-  } else {
-    setEepromAvailable(false);
-    setEepromStatus("RUNTIME_WRITE_ERROR");
-  }
-  pendingEepromPublish = true;
-  return status == 0;
-}
-
-void loadAndUpdatePersistentRuntime() {
-  if (!eepromAvailable || eepromBootAccountingDone) {
-    return;
-  }
-
-  PersistentRuntimeBlob blob = {};
-  uint8_t status = at24c32.read(
-    EEPROM_RUNTIME_OFFSET,
-    reinterpret_cast<uint8_t*>(&blob),
-    sizeof(blob)
-  );
-  if (status != 0) {
-    setEepromAvailable(false);
-    setEepromStatus("RUNTIME_READ_ERROR");
-    pendingEepromPublish = true;
-    return;
-  }
-
-  setEepromAvailable(true);
-  bool valid = validateEepromHeader(blob.header, EEPROM_RUNTIME_MAGIC, sizeof(PersistentRuntimeBlob));
-  eepromBootCount = valid ? blob.bootCount + 1UL : 1UL;
-  eepromBootAccountingDone = true;
-  writePersistentRuntime();
-}
-
-void configureEepromPersistence() {
-  if (!eepromAddressResponds()) {
-    eepromAvailable = false;
-    eepromConfigValid = false;
-    setEepromStatus("ADDRESS_MISSING");
-    if (!eepromConfigHandled) {
-      loadDefaultPersistentConfig();
-      eepromConfigHandled = true;
-    }
-    return;
-  }
-
-  uint8_t beginStatus = at24c32.begin(JC_EEPROM::twiClock100kHz);
-  eepromAvailable = beginStatus == 0;
-  if (!eepromAvailable) {
-    eepromConfigValid = false;
-    setEepromStatus("BEGIN_FAILED");
-    if (!eepromConfigHandled) {
-      loadDefaultPersistentConfig();
-      eepromConfigHandled = true;
-    }
-    return;
-  }
-
-  bool configValid = readPersistentConfig(true);
-  if (configValid) {
-    eepromConfigHandled = true;
-  } else if (!eepromConfigHandled) {
-    loadDefaultPersistentConfig();
-    eepromConfigHandled = true;
-  }
-  loadAndUpdatePersistentRuntime();
-  pendingEepromPublish = true;
-}
-
-void updateEepromRecovery() {
-  if (!i2cInitialized) {
-    return;
-  }
-
-  unsigned long nowMs = millis();
-  if (nowMs - lastEepromRecoveryAttemptMs < EEPROM_RECOVERY_INTERVAL_MS) {
-    return;
-  }
-
-  lastEepromRecoveryAttemptMs = nowMs;
-  if (!eepromAddressResponds()) {
-    if (eepromAvailable || strcmp(eepromStatus, "ADDRESS_MISSING") != 0) {
-      setEepromAvailable(false);
-      eepromConfigValid = false;
-      setEepromStatus("ADDRESS_MISSING");
-    }
-    return;
-  }
-
-  if (!eepromAvailable) {
-    configureEepromPersistence();
-  }
-}
-
-void publishEepromValues(bool force) {
-  if (!mqtt.isConnected()) {
-    return;
-  }
-
-  eepromAvailableSensor.setState(eepromAvailable, force);
-  eepromConfigValidSensor.setState(eepromConfigValid, force);
-  eepromStatusSensor.setValue(eepromStatus);
-  eepromBootCountSensor.setValue(eepromBootCount, force);
-  eepromWriteCountSensor.setValue(eepromWriteCount, force);
-  pendingEepromPublish = false;
-}
-
-void updateEepromPublish() {
-  if (pendingEepromPublish) {
-    publishEepromValues(true);
-  }
-}
-
-void onEepromSaveConfigCommand(HAButton* sender) {
-  (void)sender;
-  writePersistentConfig("CONFIG_SAVED_BUTTON");
-  publishFanValues(true);
-  publishEepromValues(true);
-}
-
-void onEepromReloadConfigCommand(HAButton* sender) {
-  (void)sender;
-  if (readPersistentConfig(true)) {
-    updatePumpSafety();
-    publishFanValues(true);
-    publishPumpValues(true);
-  }
-  publishEepromValues(true);
-}
-
-void onEepromDefaultsCommand(HAButton* sender) {
-  (void)sender;
-  loadDefaultPersistentConfig();
-  eepromConfigHandled = true;
-  writePersistentConfig("DEFAULTS_SAVED");
-  updatePumpSafety();
-  publishFanValues(true);
-  publishPumpValues(true);
-  publishEepromValues(true);
-}
-bool setBoolIfChanged(bool& target, bool value) {
-  if (target == value) {
-    return false;
-  }
-  target = value;
-  return true;
-}
-
-bool pumpWaterSignalPresent() {
-  return liquidInterruptAvailable && hasLiquidReading && latestRawFrequencyHz >= PUMP_SENSOR_MIN_SIGNAL_HZ;
-}
-
-bool pumpWaterLevelRecognized() {
-  return pumpWaterSignalPresent() && latestClassification.withinTolerance;
-}
-
-bool pumpWaterLevelCritical() {
-  return pumpWaterLevelRecognized() && latestClassification.level == LEVEL_NO_LIQUID;
-}
-
-bool pumpWaterLevelNonCritical() {
-  return pumpWaterLevelRecognized() && latestClassification.level != LEVEL_NO_LIQUID;
-}
-
-bool pumpCutoffLockoutActive(unsigned long nowMs) {
-  return pumpCutoffActive && nowMs - pumpCutoffStartedMs < PUMP_CUTOFF_LOCKOUT_MS;
-}
-
-void writePumpRelay(bool on) {
-  digitalWrite(PIN_PUMP_RELAY, on ? PUMP_RELAY_ON_LEVEL : PUMP_RELAY_OFF_LEVEL);
-  if (setBoolIfChanged(pumpActualState, on)) {
-    pendingPumpPublish = true;
-    if (Serial) {
-      Serial.print(F("PUMP,relay="));
-      Serial.println(on ? F("ON") : F("OFF"));
-    }
-  }
-}
-
-void configurePumpRelay() {
-  pinMode(PIN_PUMP_RELAY, OUTPUT);
-  digitalWrite(PIN_PUMP_RELAY, PUMP_RELAY_OFF_LEVEL);
-  pumpActualState = false;
-  pumpCutoffStartedMs = 0;
-  pendingPumpPublish = true;
-}
-
-void updatePumpSafety() {
-  bool changed = false;
-  bool sensorSignalPresent = pumpWaterSignalPresent();
-  bool sensorUnavailable = !sensorSignalPresent;
-  bool criticalLevel = pumpWaterLevelCritical();
-  bool nonCriticalLevel = pumpWaterLevelNonCritical();
-  unsigned long nowMs = millis();
-  bool lockoutActive = pumpCutoffLockoutActive(nowMs);
-
-  bool unclassifiedSignal =
-    sensorSignalPresent && !criticalLevel && !nonCriticalLevel;
-  if (unclassifiedSignal) {
-    if (pumpUnclassifiedStartedMs == 0) {
-      pumpUnclassifiedStartedMs = nowMs;
-    }
-  } else {
-    pumpUnclassifiedStartedMs = 0;
-  }
-  bool unclassifiedExpired =
-    unclassifiedSignal &&
-    nowMs - pumpUnclassifiedStartedMs >= PUMP_UNCLASSIFIED_GRACE_MS;
-
-  changed |= setBoolIfChanged(
-    waterSensorUnavailableWarning,
-    sensorUnavailable || unclassifiedExpired
-  );
-
-  if (!firstPumpWaterCheckDone) {
-    changed |= setBoolIfChanged(pumpSensorFailureOverride, false);
-    writePumpRelay(false);
-    if (changed) {
-      pendingPumpPublish = true;
-    }
-    return;
-  }
-
-  bool persistentConfigChanged = false;
-  if (criticalLevel && !pumpCutoffActive) {
-    changed |= setBoolIfChanged(pumpCutoffActive, true);
-    pumpCutoffStartedMs = nowMs;
-    lockoutActive = true;
-    changed |= setBoolIfChanged(pumpSensorFailureOverride, false);
-    changed |= setBoolIfChanged(pumpWaterConfirmed, false);
-    changed |= setBoolIfChanged(pumpEnableRequested, false);
-    persistentConfigChanged |= setBoolIfChanged(pumpEnablePersistentRequest, false);
-  } else if (pumpCutoffActive && lockoutActive) {
-    changed |= setBoolIfChanged(pumpSensorFailureOverride, false);
-    changed |= setBoolIfChanged(pumpWaterConfirmed, false);
-    changed |= setBoolIfChanged(pumpEnableRequested, false);
-    persistentConfigChanged |= setBoolIfChanged(pumpEnablePersistentRequest, false);
-  } else if (pumpCutoffActive && nonCriticalLevel) {
-    changed |= setBoolIfChanged(pumpCutoffActive, false);
-  }
-
-  if (nonCriticalLevel) {
-    changed |= setBoolIfChanged(pumpWaterConfirmed, true);
-    changed |= setBoolIfChanged(pumpSensorFailureOverride, false);
-  } else if ((criticalLevel || sensorUnavailable || unclassifiedExpired) &&
-             !pumpSensorFailureOverride) {
-    changed |= setBoolIfChanged(pumpWaterConfirmed, false);
-  }
-
-  if (persistentConfigChanged) {
-    writePersistentConfig("CONFIG_SAVED_PUMP_CUTOFF");
-  }
-
-  bool maintenanceOverrideAllowed = pumpEnableRequested && pumpSensorFailureOverride && !lockoutActive;
-  bool normalRunAllowed = pumpEnableRequested && pumpWaterConfirmed && !pumpCutoffActive;
-  writePumpRelay(normalRunAllowed || maintenanceOverrideAllowed);
-
-  if (changed) {
-    pendingPumpPublish = true;
-    if (Serial) {
-      Serial.print(F("PUMP,state,request="));
-      Serial.print(pumpEnableRequested ? F("ON") : F("OFF"));
-      Serial.print(F(",actual="));
-      Serial.print(pumpActualState ? F("ON") : F("OFF"));
-      Serial.print(F(",cutoff="));
-      Serial.print(pumpCutoffActive ? F("1") : F("0"));
-      Serial.print(F(",lockout="));
-      Serial.print(pumpCutoffLockoutActive(millis()) ? F("1") : F("0"));
-      Serial.print(F(",sensor_unavailable="));
-      Serial.print(waterSensorUnavailableWarning ? F("1") : F("0"));
-      Serial.print(F(",sensor_override="));
-      Serial.print(pumpSensorFailureOverride ? F("1") : F("0"));
-      Serial.print(F(",water_confirmed="));
-      Serial.println(pumpWaterConfirmed ? F("1") : F("0"));
-    }
-  }
-}
-
-void publishPumpValues(bool force) {
-  if (!mqtt.isConnected()) {
-    return;
-  }
-
-  pumpEnableSwitch.setState(pumpEnableRequested, force);
-  pumpCutoffActiveSensor.setState(pumpCutoffActive, force);
-  pumpActualStateSensor.setState(pumpActualState, force);
-  waterSensorUnavailableWarningSensor.setState(waterSensorUnavailableWarning, force);
-  pendingPumpPublish = false;
-}
-
-void updatePumpPublish() {
-  if (pendingPumpPublish) {
-    publishPumpValues(true);
-  }
-}
-
-void onPumpEnableCommand(bool state, HASwitch* sender) {
-  (void)sender;
-
-  bool criticalLevel = pumpWaterLevelCritical();
-  bool nonCriticalLevel = pumpWaterLevelNonCritical();
-  unsigned long nowMs = millis();
-  bool lockoutActive = pumpCutoffLockoutActive(nowMs);
-  bool persistentConfigChanged = false;
-  const char* persistenceReason = nullptr;
-
-  if (state && !firstPumpWaterCheckDone) {
-    setBoolIfChanged(pumpEnableRequested, pumpEnablePersistentRequest);
-    setBoolIfChanged(pumpSensorFailureOverride, false);
-  } else if (!state) {
-    setBoolIfChanged(pumpEnableRequested, false);
-    setBoolIfChanged(pumpSensorFailureOverride, false);
-    persistentConfigChanged |= setBoolIfChanged(pumpEnablePersistentRequest, false);
-    persistenceReason = "CONFIG_SAVED_PUMP_DISABLE";
-  } else if (criticalLevel && !pumpCutoffActive) {
-    setBoolIfChanged(pumpCutoffActive, true);
-    pumpCutoffStartedMs = nowMs;
-    setBoolIfChanged(pumpEnableRequested, false);
-    setBoolIfChanged(pumpSensorFailureOverride, false);
-    setBoolIfChanged(pumpWaterConfirmed, false);
-    persistentConfigChanged |= setBoolIfChanged(pumpEnablePersistentRequest, false);
-    persistenceReason = "CONFIG_SAVED_PUMP_CUTOFF";
-  } else if (lockoutActive) {
-    setBoolIfChanged(pumpEnableRequested, false);
-    setBoolIfChanged(pumpSensorFailureOverride, false);
-    setBoolIfChanged(pumpWaterConfirmed, false);
-    persistentConfigChanged |= setBoolIfChanged(pumpEnablePersistentRequest, false);
-    persistenceReason = "CONFIG_SAVED_PUMP_LOCKOUT";
-  } else if (nonCriticalLevel) {
-    setBoolIfChanged(pumpCutoffActive, false);
-    setBoolIfChanged(pumpWaterConfirmed, true);
-    setBoolIfChanged(pumpSensorFailureOverride, false);
-    setBoolIfChanged(pumpEnableRequested, true);
-    persistentConfigChanged |= setBoolIfChanged(pumpEnablePersistentRequest, true);
-    persistenceReason = "CONFIG_SAVED_PUMP_ENABLE";
-  } else {
-    setBoolIfChanged(pumpWaterConfirmed, false);
-    setBoolIfChanged(pumpSensorFailureOverride, true);
-    setBoolIfChanged(pumpEnableRequested, true);
-    persistentConfigChanged |= setBoolIfChanged(pumpEnablePersistentRequest, false);
-    persistenceReason = "CONFIG_SAVED_PUMP_OVERRIDE_NONPERSISTENT";
-  }
-
-  if (persistentConfigChanged && persistenceReason != nullptr) {
-    writePersistentConfig(persistenceReason);
-  }
-
-  pendingPumpPublish = true;
-  updatePumpSafety();
-  publishPumpValues(true);
-}
-
-uint8_t effectivePercentToArduinoPwm(uint8_t percent) {
-  percent = min(percent, static_cast<uint8_t>(100));
-  return 255 - ((static_cast<uint16_t>(percent) * 255U) / 100U);
-}
-
-uint8_t normalizeFanPercent(uint8_t percent) {
-  percent = min(percent, static_cast<uint8_t>(100));
-  if (percent > 0 && percent < fanMinEffectivePercent) {
-    return fanMinEffectivePercent;
-  }
-  return percent;
-}
-
-uint8_t interpolateFanCurve(
-  const FanCurvePoint* points,
-  size_t pointCount,
-  float input
-) {
-  if (pointCount == 0 || input < points[0].input) {
-    return 0;
-  }
-
-  for (size_t i = 1; i < pointCount; i++) {
-    if (input <= points[i].input) {
-      float span = points[i].input - points[i - 1].input;
-      if (span <= 0.0f) {
-        return points[i].percent;
+void runImmediateHealthCheck() {
+  const uint8_t addresses[DEVICE_COUNT] = {
+    I2C_ADDRESS_TCS, I2C_ADDRESS_SHT, I2C_ADDRESS_RTC, I2C_ADDRESS_EEPROM
+  };
+  for (uint8_t i = 0; i < DEVICE_COUNT; i++) {
+    if (!health[i].available) continue;
+    if (!probeAddress(addresses[i])) {
+      recordDeviceError(static_cast<DeviceIndex>(i), "EVENT_ADDRESS_NACK");
+      health[i].lastAttemptMs = millis();
+      if (i == DEVICE_TCS) {
+        if (tcsInterruptAvailable) detachInterrupt(digitalPinToInterrupt(PIN_TCS_INT));
+        tcsInterruptAvailable = false;
+        hasTcsReading = false;
+      } else if (i == DEVICE_SHT) {
+        shtState = SHT_NEEDS_INIT;
+        hasShtReading = false;
+      } else if (i == DEVICE_RTC) {
+        hasRtcReading = false;
       }
-      float ratio = (input - points[i - 1].input) / span;
-      float output = points[i - 1].percent +
-        ratio * (points[i].percent - points[i - 1].percent);
-      return normalizeFanPercent(static_cast<uint8_t>(output + 0.5f));
     }
   }
-
-  return normalizeFanPercent(points[pointCount - 1].percent);
 }
-
-uint8_t computeAutoFanTargetPercent() {
-  if (!sht45Available || !hasSht45Reading) {
-    fanAutoFallback = true;
-    return FAN_AUTO_FALLBACK_PERCENT;
+void startObservation(
+    RelayEventType event, bool oldContext, bool newContext, bool relayState) {
+  if (observationActive) setPumpStatus("SUPERSEDED_BY_LOAD_CHANGE");
+  currentEvent = event;
+  observationActive = true;
+  observationStartedMs = millis();
+  nextCheckpointIndex = 0;
+  relayEventErrorDelta = 0;
+  eventBaseline = snapshotCounters();
+  copyText(relayLastEdge, sizeof(relayLastEdge), eventName(event));
+  persistEventMarker(event, oldContext, newContext, relayState);
+  runImmediateHealthCheck();
+  pendingFullPublish = true;
+}
+void completeObservation() {
+  observationActive = false;
+  relayEventErrorDelta = counterDelta(eventBaseline, snapshotCounters());
+  if (!eventMarkerPersisted) {
+    setPumpStatus("EVENT_UNPERSISTED");
+  } else if (relayEventErrorDelta == 0) {
+    setPumpStatus("EVENT_COMPLETE_OK");
+  } else {
+    setPumpStatus("EVENT_COMPLETE_WITH_ERRORS");
   }
-
-  fanAutoFallback = false;
-  uint8_t temperaturePercent = interpolateFanCurve(
-    FAN_TEMPERATURE_CURVE,
-    sizeof(FAN_TEMPERATURE_CURVE) / sizeof(FAN_TEMPERATURE_CURVE[0]),
-    latestAirTemperatureC
-  );
-  uint8_t humidityPercent = interpolateFanCurve(
-    FAN_HUMIDITY_CURVE,
-    sizeof(FAN_HUMIDITY_CURVE) / sizeof(FAN_HUMIDITY_CURVE[0]),
-    latestAirHumidityPercent
-  );
-  return max(temperaturePercent, humidityPercent);
+  if (relayOn && health[DEVICE_EEPROM].available) {
+    marker.open = 1;
+    marker.eventType = static_cast<uint8_t>(
+      pumpConnected ? EVENT_RELAY_ON_WITH_PUMP : EVENT_RELAY_ON_NO_PUMP);
+    marker.relayState = 1;
+    marker.oldContext = pumpConnected ? 1 : 0;
+    marker.newContext = marker.oldContext;
+    writeMarker();
+  } else {
+    closeMarkerIfRelayOff();
+  }
+  pendingFullPublish = true;
 }
-
-const char* fanModeText() {
-  return fanMode == FAN_MODE_AUTO ? "AUTO" : "MANUAL";
+void setButtonHardware(bool active) {
+  digitalWrite(PIN_PUMP_RELAY, active ? HIGH : LOW);
+  relayOn = active;
+  pendingFullPublish = true;
 }
-
-void publishFanValues(bool force) {
-  if (!mqtt.isConnected()) {
+RelayEventType relayEdgeEvent(bool targetOn) {
+  if (targetOn) return pumpConnected ? EVENT_RELAY_ON_WITH_PUMP : EVENT_RELAY_ON_NO_PUMP;
+  return pumpConnected ? EVENT_RELAY_OFF_WITH_PUMP : EVENT_RELAY_OFF_NO_PUMP;
+}
+void updateLatencyProgress(const char* phase) {
+  snprintf(
+    latencyTestProgress, sizeof(latencyTestProgress), "%u/%u %s",
+    latencyTestCompletedPairs, LATENCY_TEST_PAIRS, phase);
+  pendingFullPublish = true;
+}
+void abortLatencyTest(const char* status) {
+  latencyTestActive = false;
+  copyText(latencyTestProgress, sizeof(latencyTestProgress), status);
+  setPumpStatus(status);
+  pendingFullPublish = true;
+}
+void beginPumpMeasurementBlanking() {
+  pumpMeasurementBlankingActive = true;
+  pumpMeasurementBlankingStartedMs = millis();
+  hasNtcReading = false;
+  latestFan1Rpm = 0.0f;
+  latestFan2Rpm = 0.0f;
+  copyText(ntcStatus, sizeof(ntcStatus), "PUMP_SWITCH_BLANKING");
+  copyText(fanStatus, sizeof(fanStatus), "PUMP_SWITCH_BLANKING");
+  lastFan1PulseTotal = readCounter(fan1Pulses);
+  lastFan2PulseTotal = readCounter(fan2Pulses);
+  fanWindowStartedMs = pumpMeasurementBlankingStartedMs;
+  pendingFullPublish = true;
+}
+void updatePumpMeasurementBlanking() {
+  if (!pumpMeasurementBlankingActive ||
+      millis() - pumpMeasurementBlankingStartedMs < PUMP_MEASUREMENT_BLANKING_MS) {
     return;
   }
-
-  fans.setState(effectiveFanPercent > 0, force);
-  fans.setSpeed(effectiveFanPercent, force);
-  fanModeSelect.setState(static_cast<int8_t>(fanMode), force);
-  fanManualPercentNumber.setState(selectedFanPercent, force);
-  fanPwmPercentSensor.setValue(effectiveFanPercent, force);
-  fanAutoTargetPercentSensor.setValue(fanAutoTargetPercent, force);
-  fanMinPwmPercentSensor.setValue(fanMinEffectivePercent, force);
-  fanAutoFallbackSensor.setState(fanAutoFallback, force);
-  fan1FaultSensor.setState(fan1Fault, force);
-  fan2FaultSensor.setState(fan2Fault, force);
-  if (fanTachInterruptsAvailable) {
-    fan1RpmSensor.setValue(latestFan1Rpm, force);
-    fan2RpmSensor.setValue(latestFan2Rpm, force);
-  }
-  pendingFanPublish = false;
+  pumpMeasurementBlankingActive = false;
+  lastFan1PulseTotal = readCounter(fan1Pulses);
+  lastFan2PulseTotal = readCounter(fan2Pulses);
+  fanWindowStartedMs = millis();
+  latestFan1Rpm = 0.0f;
+  latestFan2Rpm = 0.0f;
+  copyText(fanStatus, sizeof(fanStatus), "STOPPED_EXPECTED");
+  updateNtc(true);
+  pendingRecoveredMeasurementPublish = true;
+  pendingFullPublish = true;
 }
-
-void applyEffectiveFanPercent(uint8_t percent) {
-  uint8_t normalizedPercent = normalizeFanPercent(percent);
-  bool changed = normalizedPercent != effectiveFanPercent;
-  effectiveFanPercent = normalizedPercent;
-  fanCommandedOn = effectiveFanPercent > 0;
-  fanArduinoPwm = effectivePercentToArduinoPwm(effectiveFanPercent);
-
-  if (changed) {
-    analogWrite(PIN_FAN_PWM, fanArduinoPwm);
-    fanCommandChangedMs = millis();
-    fan1Fault = false;
-    fan2Fault = false;
-  }
-
-  pendingFanPublish = true;
-
-  if (changed && Serial) {
-    Serial.print(F("FAN,mode="));
-    Serial.print(fanModeText());
-    Serial.print(F(",effective="));
-    Serial.print(effectiveFanPercent);
-    Serial.print(F("%,arduino_pwm="));
-    Serial.print(fanArduinoPwm);
-    Serial.print(F(",auto_target="));
-    Serial.print(fanAutoTargetPercent);
-    Serial.print(F(",fallback="));
-    Serial.println(fanAutoFallback ? F("1") : F("0"));
-  }
+bool isLatencyNormalizationPulse() {
+  return latencyTestActive && latencyNormalization && !pulseTargetOn;
 }
-
-void applyCurrentFanMode() {
-  if (fanMode == FAN_MODE_AUTO) {
-    fanAutoTargetPercent = computeAutoFanTargetPercent();
-    applyEffectiveFanPercent(fanAutoTargetPercent);
-  } else {
-    fanAutoFallback = false;
-    fanAutoTargetPercent = 0;
-    applyEffectiveFanPercent(selectedFanPercent);
-  }
-}
-
-void updateFanControl(bool force = false) {
-  if (!force || fanMode != FAN_MODE_AUTO) {
-    return;
-  }
-
-  applyCurrentFanMode();
-}
-
-void onFanStateCommand(bool state, HAFan* sender) {
-  (void)sender;
-  fanMode = FAN_MODE_MANUAL;
-  if (state) {
-    selectedFanPercent = normalizeFanPercent(selectedFanPercent == 0
-      ? FAN_DEFAULT_PERCENT
-      : selectedFanPercent);
-  } else {
-    selectedFanPercent = 0;
-  }
-  applyCurrentFanMode();
-  writePersistentConfig("CONFIG_SAVED_FAN_STATE");
-  publishFanValues(true);
-}
-
-void onFanSpeedCommand(uint16_t speed, HAFan* sender) {
-  (void)sender;
-  fanMode = FAN_MODE_MANUAL;
-  selectedFanPercent = normalizeFanPercent(min(speed, static_cast<uint16_t>(100)));
-  applyCurrentFanMode();
-  writePersistentConfig("CONFIG_SAVED_FAN_SPEED");
-  publishFanValues(true);
-}
-
-void onFanModeCommand(int8_t index, HASelect* sender) {
-  (void)sender;
-  if (index == static_cast<int8_t>(FAN_MODE_AUTO)) {
-    fanMode = FAN_MODE_AUTO;
-  } else if (index == static_cast<int8_t>(FAN_MODE_MANUAL)) {
-    fanMode = FAN_MODE_MANUAL;
-  }
-  updateFanControl(true);
-  writePersistentConfig("CONFIG_SAVED_FAN_MODE");
-  publishFanValues(true);
-}
-
-void onFanManualPercentCommand(HANumeric number, HANumber* sender) {
-  (void)sender;
-  if (!number.isSet()) {
-    publishFanValues(true);
-    return;
-  }
-
-  float requested = number.toFloat();
-  if (requested <= 0.0f) {
-    selectedFanPercent = 0;
-  } else {
-    selectedFanPercent = normalizeFanPercent(
-      min(static_cast<uint8_t>(requested + 0.5f), static_cast<uint8_t>(100))
-    );
-  }
-
-  if (fanMode == FAN_MODE_MANUAL) {
-    applyCurrentFanMode();
-  }
-  writePersistentConfig("CONFIG_SAVED_MANUAL_PERCENT");
-  publishFanValues(true);
-}
-
-bool configureFanHardware() {
-  digitalWrite(PIN_FAN_PWM, HIGH);
-  pinMode(PIN_FAN_PWM, OUTPUT);
-  analogWrite(PIN_FAN_PWM, fanArduinoPwm);
-  pinMode(PIN_FAN1_TACH, INPUT);
-  pinMode(PIN_FAN2_TACH, INPUT);
-
-  if (!pinSupportsExternalInterrupt(PIN_FAN1_TACH) ||
-      !pinSupportsExternalInterrupt(PIN_FAN2_TACH)) {
-    if (Serial) {
-      Serial.println(F("ERROR: D9 or D10 is not interrupt-capable."));
+void acceptMatchedPumpFeedback(unsigned long matchedAt, unsigned long settleFrom) {
+  if (!isLatencyNormalizationPulse()) {
+    pumpFeedbackLatencyLastMs =
+      static_cast<uint32_t>(matchedAt - pulseStartedMs);
+    if (pumpFeedbackLatencyLastMs > pumpFeedbackLatencyMaxMs) {
+      pumpFeedbackLatencyMaxMs = pumpFeedbackLatencyLastMs;
     }
-    return false;
+    pumpFeedbackLatencySampleCount++;
   }
-
-  attachInterrupt(PIN_FAN1_TACH, fan1TachIsr, FALLING);
-  attachInterrupt(PIN_FAN2_TACH, fan2TachIsr, FALLING);
-  noInterrupts();
-  lastFan1PulseCount = fan1PulseCount;
-  lastFan2PulseCount = fan2PulseCount;
-  interrupts();
-  lastFanRpmMeasurementMs = millis();
-
-  if (Serial) {
-    Serial.println(F("Fan tach interrupts attached: D9=EXTINT4, D10=EXTINT5."));
+  feedbackMatchedMs = settleFrom;
+  feedbackMatchedDuringPulse = false;
+  pulseState = PULSE_SETTLING;
+  if (isLatencyNormalizationPulse()) {
+    setPumpStatus("LATENCY_NORMALIZATION_OFF_CONFIRMED");
+    updateLatencyProgress("NORMALIZATION_SETTLING");
+  } else {
+    setPumpStatus("FEEDBACK_MATCHED_SETTLING");
+    if (latencyTestActive) {
+      updateLatencyProgress(pulseTargetOn ? "ON_SETTLING" : "OFF_SETTLING");
+    }
   }
+}
+bool startPumpPulse(bool targetOn, RelayEventType event) {
+  if (pulseState != PULSE_IDLE) return false;
+  pulseTargetOn = targetOn;
+  pulseStartedMs = millis();
+  pulseReleasedMs = 0;
+  feedbackMatchedMs = 0;
+  feedbackMatchedDuringPulse = false;
+  feedbackMatchedDuringPulseMs = 0;
+  pumpFeedbackRequestSequence++;
+  beginPumpMeasurementBlanking();
+  startObservation(event, pumpConnected, pumpConnected, true);
+  setButtonHardware(true);
+  pulseState = PULSE_PRESSING;
+  copyText(relayLastEdge, sizeof(relayLastEdge),
+    targetOn ? "ON_PULSE_STARTED" : "OFF_PULSE_STARTED");
+  setPumpStatus(targetOn ? "ON_PULSE_ACTIVE" : "OFF_PULSE_ACTIVE");
+  pendingFullPublish = true;
   return true;
 }
+void finishPulsePress() {
+  setButtonHardware(false);
+  pulseReleasedMs = millis();
+  beginPumpMeasurementBlanking();
+  copyText(relayLastEdge, sizeof(relayLastEdge),
+    pulseTargetOn ? "ON_PULSE_RELEASED" : "OFF_PULSE_RELEASED");
 
-void updateFanRpm() {
-  unsigned long nowMs = millis();
-  unsigned long intervalMs = nowMs - lastFanRpmMeasurementMs;
-  if (intervalMs < FAN_RPM_INTERVAL_MS) {
+  if (feedbackMatchedDuringPulse && pumpFeedbackKnown &&
+      pumpFeedbackOn == pulseTargetOn) {
+    acceptMatchedPumpFeedback(feedbackMatchedDuringPulseMs, pulseReleasedMs);
     return;
   }
 
-  unsigned long fan1Total;
-  unsigned long fan2Total;
-  noInterrupts();
-  fan1Total = fan1PulseCount;
-  fan2Total = fan2PulseCount;
-  interrupts();
-
-  unsigned long fan1Delta = fan1Total - lastFan1PulseCount;
-  unsigned long fan2Delta = fan2Total - lastFan2PulseCount;
-  lastFan1PulseCount = fan1Total;
-  lastFan2PulseCount = fan2Total;
-  lastFanRpmMeasurementMs = nowMs;
-
-  latestFan1Rpm = fanTachInterruptsAvailable
-    ? (static_cast<float>(fan1Delta) * 60000.0f) /
-        (static_cast<float>(FAN_PULSES_PER_REVOLUTION) * intervalMs)
-    : 0.0f;
-  latestFan2Rpm = fanTachInterruptsAvailable
-    ? (static_cast<float>(fan2Delta) * 60000.0f) /
-        (static_cast<float>(FAN_PULSES_PER_REVOLUTION) * intervalMs)
-    : 0.0f;
-
-  bool graceElapsed = nowMs - fanCommandChangedMs >= FAN_SPINUP_GRACE_MS;
-  bool fan1ExpectedToRun =
-    fanCommandedOn && effectiveFanPercent >= FAN1_MIN_EXPECTED_PERCENT;
-  bool fan2ExpectedToRun =
-    fanCommandedOn && effectiveFanPercent >= FAN2_MIN_EXPECTED_PERCENT;
-  fan1Fault = fan1ExpectedToRun && graceElapsed &&
-    (!fanTachInterruptsAvailable || latestFan1Rpm < FAN_RPM_FAULT_THRESHOLD);
-  fan2Fault = fan2ExpectedToRun && graceElapsed &&
-    (!fanTachInterruptsAvailable || latestFan2Rpm < FAN_RPM_FAULT_THRESHOLD);
-  pendingFanPublish = true;
-  publishFanValues(false);
-
-  if (Serial) {
-    Serial.print(F("FAN,effective="));
-    Serial.print(effectiveFanPercent);
-    Serial.print(F("%,fan1_rpm="));
-    Serial.print(latestFan1Rpm, 1);
-    Serial.print(F(",fan2_rpm="));
-    Serial.print(latestFan2Rpm, 1);
-    Serial.print(F(",fan1_fault="));
-    Serial.print(fan1Fault ? F("1") : F("0"));
-    Serial.print(F(",fan2_fault="));
-    Serial.println(fan2Fault ? F("1") : F("0"));
-  }
-}
-
-void printWifiStatus() {
-  Serial.print(F("WiFi status="));
-  Serial.print(WiFi.status());
-  Serial.print(F(", ip="));
-  Serial.print(WiFi.localIP());
-  Serial.print(F(", rssi="));
-  Serial.print(WiFi.RSSI());
-  Serial.println(F(" dBm"));
-}
-
-void publishUptime(bool force) {
-  unsigned long uptimeSeconds = millis() / 1000UL;
-  uptimeSensor.setValue(static_cast<uint32_t>(uptimeSeconds), force);
-
-  if (Serial) {
-    Serial.print(F("UPTIME,seconds="));
-    Serial.print(uptimeSeconds);
-    Serial.print(F(",wifi="));
-    Serial.print(WiFi.status() == WL_CONNECTED ? F("connected") : F("not_connected"));
-    Serial.print(F(",mqtt="));
-    Serial.println(mqtt.isConnected() ? F("connected") : F("not_connected"));
-  }
-}
-
-void publishRtcStatus() {
-  if (!pendingRtcStatusPublish || !mqtt.isConnected()) {
+  // The initial OFF pulse is a deterministic normalization command, not a
+  // measured transition. If feedback was unknown before the pulse, an already
+  // OFF smart switch cannot produce a state change for HA to mirror.
+  if (isLatencyNormalizationPulse() && !pumpFeedbackKnown) {
+    feedbackMatchedMs = pulseReleasedMs;
+    pulseState = PULSE_SETTLING;
+    setPumpStatus("LATENCY_NORMALIZATION_OFF_ACCEPTED");
+    updateLatencyProgress("NORMALIZATION_SETTLING");
     return;
   }
 
-  if (rtcStatusSensor.setValue(rtcStatus)) {
-    pendingRtcStatusPublish = false;
-  }
+  pulseState = PULSE_WAIT_FEEDBACK;
+  setPumpStatus("WAITING_FOR_FRESH_FEEDBACK");
+  pendingFullPublish = true;
 }
+void onPumpFeedbackCommand(bool state, HASwitch* sender) {
+  unsigned long now = millis();
+  bool changed = !pumpFeedbackKnown || pumpFeedbackOn != state;
+  pumpFeedbackKnown = true;
+  pumpFeedbackAvailable = true;
+  pumpFeedbackOn = state;
+  sender->setState(state, true);
+  if (changed) beginPumpMeasurementBlanking();
+  if (changed && state) relayOnStartedMs = now;
+  if (changed && !state) relayOnStartedMs = 0;
 
-void publishLampExpectedState() {
-  if (!pendingLampExpectedStatePublish || !mqtt.isConnected()) {
-    return;
-  }
-
-  if (lampExpectedStateSensor.setValue(lampExpectedState)) {
-    pendingLampExpectedStatePublish = false;
-  }
-}
-
-void publishLampActualState() {
-  if (!pendingLampActualStatePublish || !mqtt.isConnected()) {
-    return;
-  }
-
-  if (lampActualStateSensor.setValue(lampActualState)) {
-    pendingLampActualStatePublish = false;
-  }
-}
-
-void publishSensorValues(bool force) {
-  waterLevelValidSensor.setState(hasLiquidReading && latestClassification.withinTolerance, force);
-  lightSensorAvailableSensor.setState(tcsAvailable && tcsInterruptAvailable, force);
-  rtcAvailableSensor.setState(rtcAvailable, force);
-  publishNtcValues(force);
-
-  if (rtcAvailable && lastSyncedUtcEpoch != 0) {
-    DateTime now;
-    if (readRtcDateTime(now)) {
-      char timeText[6] = {
-        static_cast<char>('0' + (now.hour() / 10)),
-        static_cast<char>('0' + (now.hour() % 10)),
-        ':',
-        static_cast<char>('0' + (now.minute() / 10)),
-        static_cast<char>('0' + (now.minute() % 10)),
-        '\0'
-      };
-      rtcTimeSensor.setValue(timeText);
+  if (pulseState == PULSE_PRESSING) {
+    feedbackMatchedDuringPulse = state == pulseTargetOn;
+    if (feedbackMatchedDuringPulse) {
+      feedbackMatchedDuringPulseMs = now;
+      setPumpStatus("FEEDBACK_MATCHED_DURING_PULSE");
     } else {
-      setRtcAvailable(false, "RTC_READ_FAILED");
+      setPumpStatus("FEEDBACK_MISMATCH_DURING_PULSE");
+    }
+  } else if (pulseState == PULSE_WAIT_FEEDBACK && state == pulseTargetOn) {
+    acceptMatchedPumpFeedback(now, now);
+  } else if (pulseState == PULSE_WAIT_FEEDBACK) {
+    setPumpStatus("FEEDBACK_MISMATCH_WAITING");
+  } else if (changed && pulseState == PULSE_IDLE) {
+    setPumpStatus("EXTERNAL_STATE_UPDATED");
+  }
+  pendingFullPublish = true;
+}void startNextLatencyPulse() {
+  if (!latencyTestActive || pulseState != PULSE_IDLE) return;
+  if (latencyTestNextOn) {
+    updateLatencyProgress("STARTING_ON");
+    if (!startPumpPulse(true, relayEdgeEvent(true))) {
+      abortLatencyTest("LATENCY_ABORTED_BUSY");
+    }
+  } else {
+    updateLatencyProgress("STARTING_OFF");
+    if (!startPumpPulse(false, relayEdgeEvent(false))) {
+      abortLatencyTest("LATENCY_ABORTED_BUSY");
+    }
+  }
+}
+void onPumpLatencyTestCommand(HAButton*) {
+  if (latencyTestActive || pulseState != PULSE_IDLE || observationActive) {
+    setPumpStatus("LATENCY_TEST_REJECTED_BUSY");
+    return;
+  }
+  latencyTestActive = true;
+  latencyTestCompletedPairs = 0;
+  latencyNormalization = !pumpFeedbackKnown || pumpFeedbackOn;
+  latencyTestNextOn = !latencyNormalization;
+  updateLatencyProgress("STARTING");
+  startNextLatencyPulse();
+}
+void forceButtonLow() {
+  setButtonHardware(false);
+  pulseState = PULSE_IDLE;
+}
+void requestRelayOff(RelayEventType event) {
+  if (latencyTestActive) abortLatencyTest("LATENCY_ABORTED_MANUAL_OFF");
+  pumpCommandTargetOn = false;
+  forceButtonLow();
+  if (!startPumpPulse(false, event)) {
+    setPumpStatus("OFF_PULSE_REJECTED_BUSY");
+  }
+}
+void onRelayCommand(bool state, HASwitch* sender) {
+  if (latencyTestActive) {
+    if (state) {
+      setPumpStatus("COMMAND_REJECTED_LATENCY_TEST");
+      sender->setState(pumpCommandTargetOn, true);
+      return;
+    }
+    requestRelayOff(relayEdgeEvent(false));
+    return;
+  }
+  if (pulseState != PULSE_IDLE || observationActive) {
+    setPumpStatus("COMMAND_REJECTED_BUSY");
+    sender->setState(pumpCommandTargetOn, true);
+    return;
+  }
+  if (pumpFeedbackKnown && pumpFeedbackOn == state) {
+    pumpCommandTargetOn = state;
+    setPumpStatus("COMMAND_ALREADY_MATCHED");
+    sender->setState(state, true);
+    return;
+  }
+  bool previousTarget = pumpCommandTargetOn;
+  pumpCommandTargetOn = state;
+  if (!startPumpPulse(state, relayEdgeEvent(state))) {
+    pumpCommandTargetOn = previousTarget;
+    setPumpStatus("COMMAND_REJECTED_BUSY");
+    sender->setState(pumpCommandTargetOn, true);
+  }
+}
+void onPumpConnectedCommand(bool state, HASwitch* sender) {
+  if (state == pumpConnected) {
+    sender->setState(state, true);
+    return;
+  }
+  bool oldContext = pumpConnected;
+  RelayEventType event;
+  if (pumpFeedbackKnown && pumpFeedbackOn) {
+    event = state ? EVENT_LOAD_CONNECT_WHILE_RELAY_ON :
+      EVENT_LOAD_DISCONNECT_WHILE_RELAY_ON;
+  } else {
+    event = state ? EVENT_LOAD_CONNECT_RELAY_OFF :
+      EVENT_LOAD_DISCONNECT_RELAY_OFF;
+  }
+  if (observationActive) setPumpStatus("SUPERSEDED_BY_LOAD_CHANGE");
+  pumpConnected = state;
+  startObservation(event, oldContext, state, relayOn);
+  sender->setState(state, true);
+}
+void updateRelayRuntime() {
+  updatePumpMeasurementBlanking();
+  unsigned long now = millis();
+  if (pulseState == PULSE_PRESSING) {
+    unsigned long duration = pulseTargetOn ? PUMP_ON_PULSE_MS : PUMP_OFF_PULSE_MS;
+    if (now - pulseStartedMs >= duration) finishPulsePress();
+  } else if (pulseState == PULSE_WAIT_FEEDBACK &&
+             now - pulseReleasedMs >= PUMP_FEEDBACK_TIMEOUT_MS) {
+    pumpFeedbackTimeoutCount++;
+    pulseState = PULSE_IDLE;
+    setPumpStatus("FEEDBACK_TIMEOUT");
+    if (!latencyTestActive) {
+      pumpCommandTargetOn = pumpFeedbackKnown ? pumpFeedbackOn : false;
+    }
+    pumpRelayCommandSwitch.setState(pumpCommandTargetOn, true);
+    if (latencyTestActive) abortLatencyTest("LATENCY_ABORTED_FEEDBACK_TIMEOUT");
+  } else if (pulseState == PULSE_SETTLING &&
+             now - feedbackMatchedMs >= PUMP_SETTLE_MS &&
+             !observationActive) {
+    pulseState = PULSE_IDLE;
+    if (latencyTestActive) {
+      if (pulseTargetOn) {
+        latencyTestNextOn = false;
+        startNextLatencyPulse();
+      } else {
+        if (latencyNormalization) {
+          latencyNormalization = false;
+          latencyTestNextOn = true;
+          startNextLatencyPulse();
+          return;
+        }
+        latencyTestCompletedPairs++;
+        if (latencyTestCompletedPairs >= LATENCY_TEST_PAIRS) {
+          latencyTestActive = false;
+          copyText(latencyTestProgress, sizeof(latencyTestProgress), "10/10 COMPLETE_OFF");
+          setPumpStatus("LATENCY_TEST_COMPLETE");
+          pendingFullPublish = true;
+        } else {
+          latencyTestNextOn = true;
+          startNextLatencyPulse();
+        }
+      }
+    } else {
+      setPumpStatus("COMMAND_COMPLETE");
     }
   }
 
-  if (hasLiquidReading) {
-    waterLevelSensor.setValue(latestClassification.name);
-    waterFrequencySensor.setValue(latestRawFrequencyHz, force);
-    if (latestClassification.hasWaterHeight) {
-      waterLevelMmSensor.setValue(latestClassification.waterHeightMm, force);
+  if (pumpFeedbackKnown && pumpFeedbackOn && relayOnStartedMs != 0 &&
+      now - relayOnStartedMs >= RELAY_AUTO_OFF_MS &&
+      pulseState == PULSE_IDLE && !latencyTestActive && !observationActive) {
+    pumpCommandTargetOn = false;
+    startPumpPulse(false, EVENT_AUTO_OFF);
+  }
+
+  if (observationActive) {
+    unsigned long observationNow = millis();
+    while (nextCheckpointIndex < EVENT_CHECKPOINT_COUNT &&
+           observationNow - observationStartedMs >= EVENT_CHECKPOINTS_MS[nextCheckpointIndex]) {
+      runImmediateHealthCheck();
+      relayEventErrorDelta = counterDelta(eventBaseline, snapshotCounters());
+      pendingFullPublish = true;
+      nextCheckpointIndex++;
+    }
+    if (nextCheckpointIndex >= EVENT_CHECKPOINT_COUNT) completeObservation();
+  }
+  if (pumpFeedbackKnown && pumpFeedbackOn &&
+      now - lastRemainingPublishMs >= 1000UL) {
+    lastRemainingPublishMs = now;
+    if (mqtt.isConnected()) {
+      relayAutoOffRemainingSensor.setValue(relayRemainingSeconds(), true);
     }
   }
-
-  bool hasFreshTcsReading =
-    hasTcsReading &&
-    tcsAvailable &&
-    tcsInterruptAvailable &&
-    millis() - latestTcsReadingMs < TCS_STALE_TIMEOUT_MS;
-  bool hasNewTcsReading =
-    tcsReadingSequence != lastPublishedTcsSequence;
-
-  if (hasFreshTcsReading && (force || hasNewTcsReading)) {
-    bool publishTcsForce = force || hasNewTcsReading;
-    lightRedPercentSensor.setValue(latestTcsReading.redPercent, publishTcsForce);
-    lightGreenPercentSensor.setValue(latestTcsReading.greenPercent, publishTcsForce);
-    lightBluePercentSensor.setValue(latestTcsReading.bluePercent, publishTcsForce);
-    lightChromaticityXSensor.setValue(latestTcsReading.chromaticityX, publishTcsForce);
-    lightChromaticityYSensor.setValue(latestTcsReading.chromaticityY, publishTcsForce);
-    lightColorTemperatureSensor.setValue(latestTcsReading.colorTemperatureK, publishTcsForce);
-    lightLuxSensor.setValue(latestTcsReading.lux, publishTcsForce);
-
-    if (Serial) {
-      Serial.print(F("TCS34725,color_temp_k="));
-      Serial.print(latestTcsReading.colorTemperatureK);
-      Serial.print(F(",lux="));
-      Serial.print(latestTcsReading.lux);
-      Serial.print(F(",r="));
-      Serial.print(latestTcsReading.red);
-      Serial.print(F(",g="));
-      Serial.print(latestTcsReading.green);
-      Serial.print(F(",b="));
-      Serial.print(latestTcsReading.blue);
-      Serial.print(F(",c="));
-      Serial.print(latestTcsReading.clear);
-      Serial.print(F(",r_pct="));
-      Serial.print(latestTcsReading.redPercent, 1);
-      Serial.print(F(",g_pct="));
-      Serial.print(latestTcsReading.greenPercent, 1);
-      Serial.print(F(",b_pct="));
-      Serial.print(latestTcsReading.bluePercent, 1);
-      Serial.print(F(",cie_x="));
-      Serial.print(latestTcsReading.chromaticityX, 3);
-      Serial.print(F(",cie_y="));
-      Serial.println(latestTcsReading.chromaticityY, 3);
+}
+void initializeI2c() {
+  setLoopPhase(PHASE_I2C);
+  if (!recoverAndStartI2cBus()) {
+    for (uint8_t i = 0; i < DEVICE_COUNT; i++) {
+      health[i].available = false;
+      setDeviceStatus(static_cast<DeviceIndex>(i), "BUS_START_ERROR");
+      health[i].lastAttemptMs = millis();
     }
-
-    lastPublishedTcsSequence = tcsReadingSequence;
+    return;
+  }
+  i2cConfigured = true;
+  configureEeprom();
+  configureRtc();
+  configureTcs();
+  startSht();
+}
+void updateI2cStartup() {
+  if (i2cConfigured) return;
+  if ((otaStarted && mqttStarted) || millis() - bootStartedMs >= I2C_STARTUP_GRACE_MS) {
+    initializeI2c();
   }
 }
-
-void onMqttConnected() {
-  device.setAvailability(true);
-  pendingUptimeRepublish = true;
-  pendingSensorRepublish = true;
-  pendingRtcStatusPublish = true;
-  pendingLampExpectedStatePublish = true;
-  pendingLampActualStatePublish = true;
-  pendingSht45Publish = true;
-  pendingNtcPublish = true;
-  pendingFanPublish = true;
-  pendingEepromPublish = true;
-
-  if (Serial) {
-    Serial.println(F("MQTT connected; queued state republish."));
+void updateSharedBusRecovery() {
+  if (!i2cConfigured) return;
+  bool allDown = true;
+  for (uint8_t i = 0; i < DEVICE_COUNT; i++) {
+    if (health[i].available) {
+      allDown = false;
+      break;
+    }
   }
+  unsigned long now = millis();
+  if (!allDown) {
+    allI2cUnavailableSinceMs = 0;
+    return;
+  }
+  if (allI2cUnavailableSinceMs == 0) {
+    allI2cUnavailableSinceMs = now;
+    return;
+  }
+  if (now - allI2cUnavailableSinceMs < I2C_ALL_DOWN_RECOVERY_MS ||
+      now - lastBusRecoveryMs < I2C_ALL_DOWN_RECOVERY_MS) return;
+  lastBusRecoveryMs = now;
+  i2cBusRecoveryCount++;
+  if (tcsInterruptAvailable) detachInterrupt(digitalPinToInterrupt(PIN_TCS_INT));
+  tcsInterruptAvailable = false;
+  shtState = SHT_NEEDS_INIT;
+  for (uint8_t i = 0; i < DEVICE_COUNT; i++) {
+    health[i].available = false;
+    setDeviceStatus(static_cast<DeviceIndex>(i), "BUS_RECOVERY");
+  }
+  initializeI2c();
+  allI2cUnavailableSinceMs = 0;
 }
 
-void onMqttDisconnected() {
-  if (Serial) {
-    Serial.println(F("MQTT disconnected."));
+struct LegacyEntity { const char* component; const char* uniqueId; };
+constexpr LegacyEntity LEGACY_ENTITIES[] = {
+  {"sensor", "uptime_seconds"},
+  {"sensor", "light_red_raw"},
+  {"sensor", "light_green_raw"},
+  {"sensor", "light_blue_raw"},
+  {"sensor", "light_clear_raw"},
+  {"sensor", "light_interrupt_count"},
+  {"number", "fade_target_red"},
+  {"number", "fade_target_green"},
+  {"number", "fade_target_blue"},
+  {"number", "fade_target_white"},
+  {"number", "fade_duration_seconds"},
+  {"button", "fade_start"},
+  {"button", "fade_cancel"},
+  {"sensor", "water_level_mm"},
+  {"binary_sensor", "water_level_valid"},
+  {"sensor", "light_red_percent"},
+  {"sensor", "light_green_percent"},
+  {"sensor", "light_blue_percent"},
+  {"sensor", "light_chromaticity_x"},
+  {"sensor", "light_chromaticity_y"},
+  {"sensor", "rtc_test_status"},
+  {"sensor", "light_expected_state"},
+  {"sensor", "light_actual_state"},
+  {"sensor", "light_color_temperature"},
+  {"binary_sensor", "light_sensor_available"},
+  {"sensor", "water_temperature_f"},
+  {"sensor", "water_temperature_k"},
+  {"binary_sensor", "water_temp_fault"},
+  {"fan", "fans"},
+  {"select", "fan_mode"},
+  {"number", "fan_manual_percent"},
+  {"sensor", "fan_auto_target_percent"},
+  {"sensor", "fan_min_pwm_percent"},
+  {"binary_sensor", "fan_auto_fallback"},
+  {"binary_sensor", "fan1_fault"},
+  {"binary_sensor", "fan2_fault"},
+  {"binary_sensor", "eeprom_config_valid"},
+  {"sensor", "eeprom_boot_count"},
+  {"sensor", "eeprom_write_count"},
+  {"button", "eeprom_save_config"},
+  {"button", "eeprom_reload_config"},
+  {"button", "eeprom_defaults"},
+  {"switch", "pump_enable"},
+  {"binary_sensor", "pump_cutoff_active"},
+  {"binary_sensor", "pump_actual_state"},
+  {"binary_sensor", "water_sensor_unavailable_warning"},
+  {"binary_sensor", "pump_feedback_available"},
+  {"binary_sensor", "pump_button_active"},
+  {"sensor", "pump_control_status"},
+  {"sensor", "pump_last_command"},
+  {"sensor", "pump_feedback_latency_ms"},
+  {"sensor", "pump_correction_count"},
+  {"binary_sensor", "pump_correction_exhausted"},
+  {"sensor", "pump_lockout_remaining"},
+  {"select", "manual_ir_command"},
+  {"button", "manual_ir_send"},
+  {"button", "ir_queue_test"},
+  {"sensor", "ir_last_command"},
+  {"sensor", "ir_send_status"},
+  {"sensor", "ir_queue_depth"},
+  {"sensor", "ir_queue_overflow_count"},
+  {"sensor", "light_rgbw_model"},
+  {"binary_sensor", "fade_active"},
+  {"sensor", "fade_progress"},
+  {"sensor", "fade_status"},
+  {"select", "light_mode"},
+  {"number", "standalone_day_time_hour"},
+  {"number", "standalone_day_time_minute"},
+  {"number", "standalone_night_time_hour"},
+  {"number", "standalone_night_time_minute"},
+  {"select", "standalone_day_preset"},
+  {"select", "standalone_night_preset"},
+  {"number", "standalone_fade_duration"},
+  {"select", "ha_schedule_target_preset"},
+  {"number", "ha_schedule_fade_duration"},
+  {"button", "ha_schedule_trigger_now"},
+  {"sensor", "light_schedule_status"},
+  {"binary_sensor", "light_manual_override"}
+};
+void removeLegacyDiscovery() {
+  if (!legacyCleanupPending || !mqtt.isConnected()) return;
+  unsigned long now = millis();
+  if (now - mqttConnectedMs < LEGACY_CLEANUP_START_DELAY_MS ||
+      now - lastLegacyCleanupMs < LEGACY_CLEANUP_INTERVAL_MS) return;
+  lastLegacyCleanupMs = now;
+  const LegacyEntity& legacy = LEGACY_ENTITIES[legacyCleanupIndex];
+  char topic[176];
+  snprintf(topic, sizeof(topic), "homeassistant/%s/%s/%s/config",
+    legacy.component, AUTOTERRA_HA_UNIQUE_ID, legacy.uniqueId);
+  if (!mqtt.publish(topic, "", true)) return;
+  legacyCleanupIndex++;
+  if (legacyCleanupIndex >= sizeof(LEGACY_ENTITIES) / sizeof(LEGACY_ENTITIES[0])) {
+    legacyCleanupPending = false;
   }
 }
-
-void onMqttStateChanged(HAMqtt::ConnectionState state) {
-  if (Serial) {
-    Serial.print(F("MQTT state changed: "));
-    Serial.println(static_cast<int>(state));
-  }
+void configureMeasurement(
+    HASensorNumber& sensor, const char* name, const char* objectId,
+    const char* unit = nullptr, const char* deviceClass = nullptr) {
+  sensor.setName(name);
+  sensor.setObjectId(objectId);
+  if (unit != nullptr) sensor.setUnitOfMeasurement(unit);
+  if (deviceClass != nullptr) sensor.setDeviceClass(deviceClass);
+  sensor.setStateClass("measurement");
+  sensor.setExpireAfter(SENSOR_EXPIRE_SECONDS);
 }
-
 void configureHomeAssistant() {
   device.enableExtendedUniqueIds();
   device.enableSharedAvailability();
   device.enableLastWill();
-  device.setName(AUTOTERRA_HA_DEVICE_NAME);
+  device.setName("AutoTerra HA Test");
   device.setManufacturer(AUTOTERRA_HA_MANUFACTURER);
   device.setModel(AUTOTERRA_HA_MODEL);
-  device.setSoftwareVersion("ha-pump-safety-12r2");
+  device.setSoftwareVersion(SOFTWARE_VERSION);
 
-  uptimeSensor.setName("AutoTerra Test Uptime");
-  uptimeSensor.setObjectId("terrarium_ha_test_uptime_seconds");
+  pumpRelayCommandSwitch.setName("Pump Test Command");
+  pumpRelayCommandSwitch.setObjectId("terrarium_pump_relay_command");
+  pumpRelayCommandSwitch.setIcon("mdi:electric-switch");
+  pumpRelayCommandSwitch.onCommand(onRelayCommand);
+  pumpConnectedSwitch.setName("Pump Connected");
+  pumpConnectedSwitch.setObjectId("terrarium_pump_connected");
+  pumpConnectedSwitch.setIcon("mdi:water-pump");
+  pumpConnectedSwitch.onCommand(onPumpConnectedCommand);
+  relayOutputStateSensor.setName("Pump Button Active");
+  relayOutputStateSensor.setObjectId("terrarium_pump_relay_output_state");
+  relayOutputStateSensor.setIcon("mdi:electric-switch");
+  pumpTestStatusSensor.setName("Pump Test Status");
+  pumpTestStatusSensor.setObjectId("terrarium_pump_test_status");
+  pumpTestStatusSensor.setIcon("mdi:test-tube");
+  relayEventSequenceSensor.setName("Relay Event Sequence");
+  relayEventSequenceSensor.setObjectId("terrarium_pump_relay_event_sequence");
+  relayEventSequenceSensor.setStateClass("total_increasing");
+  relayObservationActiveSensor.setName("Relay Observation Active");
+  relayObservationActiveSensor.setObjectId("terrarium_pump_relay_observation_active");
+  relayLastEdgeSensor.setName("Relay Last Edge");
+  relayLastEdgeSensor.setObjectId("terrarium_pump_relay_last_edge");
+  relayAutoOffRemainingSensor.setName("Relay Auto-Off Remaining");
+  relayAutoOffRemainingSensor.setObjectId("terrarium_pump_relay_auto_off_remaining");
+  relayAutoOffRemainingSensor.setUnitOfMeasurement("s");
+  relayEventErrorDeltaSensor.setName("Relay Event Error Delta");
+  relayEventErrorDeltaSensor.setObjectId("terrarium_pump_relay_event_error_delta");
+  pumpFeedbackSwitch.setName("Pump Smart Switch Feedback");
+  pumpFeedbackSwitch.setObjectId("terrarium_pump_smart_switch_feedback");
+  pumpFeedbackSwitch.setIcon("mdi:water-pump");
+  pumpFeedbackSwitch.onCommand(onPumpFeedbackCommand);
+  pumpLatencyTestButton.setName("Pump Latency Test");
+  pumpLatencyTestButton.setObjectId("terrarium_pump_latency_test");
+  pumpLatencyTestButton.setIcon("mdi:timer-play-outline");
+  pumpLatencyTestButton.onCommand(onPumpLatencyTestCommand);
+  pumpFeedbackRequestSequenceSensor.setName("Pump Feedback Request Sequence");
+  pumpFeedbackRequestSequenceSensor.setObjectId("terrarium_pump_feedback_request_sequence");
+  pumpFeedbackRequestSequenceSensor.setStateClass("total_increasing");
+  pumpFeedbackLatencyLastSensor.setName("Pump Feedback Latency Last");
+  pumpFeedbackLatencyLastSensor.setObjectId("terrarium_pump_feedback_latency_last_ms");
+  pumpFeedbackLatencyLastSensor.setUnitOfMeasurement("ms");
+  pumpFeedbackLatencyMaxSensor.setName("Pump Feedback Latency Maximum");
+  pumpFeedbackLatencyMaxSensor.setObjectId("terrarium_pump_feedback_latency_max_ms");
+  pumpFeedbackLatencyMaxSensor.setUnitOfMeasurement("ms");
+  pumpFeedbackLatencySamplesSensor.setName("Pump Feedback Latency Sample Count");
+  pumpFeedbackLatencySamplesSensor.setObjectId("terrarium_pump_feedback_latency_sample_count");
+  pumpFeedbackLatencySamplesSensor.setStateClass("total_increasing");
+  pumpFeedbackTimeoutCountSensor.setName("Pump Feedback Timeout Count");
+  pumpFeedbackTimeoutCountSensor.setObjectId("terrarium_pump_feedback_timeout_count");
+  pumpFeedbackTimeoutCountSensor.setStateClass("total_increasing");
+  pumpLatencyTestProgressSensor.setName("Pump Latency Test Progress");
+  pumpLatencyTestProgressSensor.setObjectId("terrarium_pump_latency_test_progress");
+
+  uptimeSensor.setName("Uptime");
+  uptimeSensor.setObjectId("terrarium_uptime");
   uptimeSensor.setIcon("mdi:timer-outline");
-  uptimeSensor.setUnitOfMeasurement("s");
-  uptimeSensor.setDeviceClass("duration");
-  uptimeSensor.setStateClass("total_increasing");
-  uptimeSensor.setCurrentValue(static_cast<uint32_t>(0));
+  sketchIdentitySensor.setName("Sketch Identity");
+  sketchIdentitySensor.setObjectId("terrarium_sketch_identity");
+  resetCauseSensor.setName("Reset Cause");
+  resetCauseSensor.setObjectId("terrarium_reset_cause");
+  lastWatchdogPhaseSensor.setName("Last Watchdog Phase");
+  lastWatchdogPhaseSensor.setObjectId("terrarium_last_watchdog_phase");
+  bootCountSensor.setName("Boot Count");
+  bootCountSensor.setObjectId("terrarium_diagnostic_boot_count");
+  bootCountSensor.setStateClass("total_increasing");
+  wifiRssiSensor.setName("WiFi RSSI");
+  wifiRssiSensor.setObjectId("terrarium_wifi_rssi");
+  wifiRssiSensor.setUnitOfMeasurement("dBm");
+  wifiRssiSensor.setDeviceClass("signal_strength");
+  wifiRssiSensor.setStateClass("measurement");
+  wifiRssiSensor.setExpireAfter(SENSOR_EXPIRE_SECONDS);
+  wifiDisconnectCountSensor.setName("WiFi Disconnect Count");
+  wifiDisconnectCountSensor.setObjectId("terrarium_wifi_disconnect_count");
+  wifiDisconnectCountSensor.setStateClass("total_increasing");
+  mqttDisconnectCountSensor.setName("MQTT Disconnect Count");
+  mqttDisconnectCountSensor.setObjectId("terrarium_mqtt_disconnect_count");
+  mqttDisconnectCountSensor.setStateClass("total_increasing");
+  mqttRecoveryCountSensor.setName("MQTT Hard Recovery Count");
+  mqttRecoveryCountSensor.setObjectId("terrarium_mqtt_recovery_count");
+  mqttRecoveryCountSensor.setStateClass("total_increasing");
+  i2cBusRecoveryCountSensor.setName("I2C Bus Recovery Count");
+  i2cBusRecoveryCountSensor.setObjectId("terrarium_i2c_bus_recovery_count");
+  i2cBusRecoveryCountSensor.setStateClass("total_increasing");
 
-  waterLevelSensor.setName("Water Level");
-  waterLevelSensor.setObjectId("terrarium_water_level");
-  waterLevelSensor.setIcon("mdi:waves-arrow-up");
-  waterLevelMmSensor.setName("Water Level Height");
-  waterLevelMmSensor.setObjectId("terrarium_water_level_mm");
-  waterLevelMmSensor.setUnitOfMeasurement("mm");
-  waterLevelMmSensor.setStateClass("measurement");
-  waterFrequencySensor.setName("Water Level Frequency");
-  waterFrequencySensor.setObjectId("terrarium_water_level_frequency");
-  waterFrequencySensor.setUnitOfMeasurement("Hz");
-  waterFrequencySensor.setStateClass("measurement");
-  waterLevelValidSensor.setName("Water Level Valid");
-  waterLevelValidSensor.setObjectId("terrarium_water_level_valid");
-  waterLevelValidSensor.setIcon("mdi:waves-check");
-  waterLevelValidSensor.setCurrentState(false);
+  HABinarySensor* availability[] = {
+    &tcsAvailableSensor, &shtAvailableSensor, &rtcAvailableSensor, &eepromAvailableSensor
+  };
+  HASensor* statuses[] = {
+    &tcsStatusSensor, &shtStatusSensor, &rtcStatusSensor, &eepromStatusSensor
+  };
+  HASensorNumber* errors[] = {
+    &tcsErrorCountSensor, &shtErrorCountSensor, &rtcErrorCountSensor, &eepromErrorCountSensor
+  };
+  static const char* const availableNames[] = {
+    "TCS34725 Available", "SHT45 Available", "DS3231 Available", "AT24C32 Available"
+  };
+  static const char* const availableObjectIds[] = {
+    "terrarium_tcs_available", "terrarium_sht45_available",
+    "terrarium_rtc_available", "terrarium_eeprom_available"
+  };
+  static const char* const statusNames[] = {
+    "TCS34725 Status", "SHT45 Status", "DS3231 Status", "AT24C32 Status"
+  };
+  static const char* const statusObjectIds[] = {
+    "terrarium_tcs_status", "terrarium_sht45_status",
+    "terrarium_rtc_status", "terrarium_eeprom_status"
+  };
+  static const char* const errorNames[] = {
+    "TCS34725 I2C Error Count", "SHT45 I2C Error Count",
+    "DS3231 I2C Error Count", "AT24C32 I2C Error Count"
+  };
+  static const char* const errorObjectIds[] = {
+    "terrarium_tcs_i2c_error_count", "terrarium_sht45_i2c_error_count",
+    "terrarium_rtc_i2c_error_count", "terrarium_eeprom_i2c_error_count"
+  };
+  for (uint8_t i = 0; i < DEVICE_COUNT; i++) {
+    availability[i]->setName(availableNames[i]);
+    availability[i]->setObjectId(availableObjectIds[i]);
+    availability[i]->setIcon("mdi:chip");
+    statuses[i]->setName(statusNames[i]);
+    statuses[i]->setObjectId(statusObjectIds[i]);
+    statuses[i]->setIcon("mdi:chip");
+    errors[i]->setName(errorNames[i]);
+    errors[i]->setObjectId(errorObjectIds[i]);
+    errors[i]->setStateClass("total_increasing");
+  }
 
-  lightRedPercentSensor.setName("Light Red Share");
-  lightRedPercentSensor.setObjectId("terrarium_light_red_percent");
-  lightRedPercentSensor.setUnitOfMeasurement("%");
-  lightRedPercentSensor.setStateClass("measurement");
-  lightRedPercentSensor.setExpireAfter(TCS_ENTITY_EXPIRE_SECONDS);
-  lightGreenPercentSensor.setName("Light Green Share");
-  lightGreenPercentSensor.setObjectId("terrarium_light_green_percent");
-  lightGreenPercentSensor.setUnitOfMeasurement("%");
-  lightGreenPercentSensor.setStateClass("measurement");
-  lightGreenPercentSensor.setExpireAfter(TCS_ENTITY_EXPIRE_SECONDS);
-  lightBluePercentSensor.setName("Light Blue Share");
-  lightBluePercentSensor.setObjectId("terrarium_light_blue_percent");
-  lightBluePercentSensor.setUnitOfMeasurement("%");
-  lightBluePercentSensor.setStateClass("measurement");
-  lightBluePercentSensor.setExpireAfter(TCS_ENTITY_EXPIRE_SECONDS);
-  lightChromaticityXSensor.setName("Light Chromaticity x");
-  lightChromaticityXSensor.setObjectId("terrarium_light_chromaticity_x");
-  lightChromaticityXSensor.setStateClass("measurement");
-  lightChromaticityXSensor.setExpireAfter(TCS_ENTITY_EXPIRE_SECONDS);
-  lightChromaticityYSensor.setName("Light Chromaticity y");
-  lightChromaticityYSensor.setObjectId("terrarium_light_chromaticity_y");
-  lightChromaticityYSensor.setStateClass("measurement");
-  lightChromaticityYSensor.setExpireAfter(TCS_ENTITY_EXPIRE_SECONDS);
-  rtcStatusSensor.setName("RTC Test Status");
-  rtcStatusSensor.setObjectId("terrarium_rtc_test_status");
-  rtcStatusSensor.setIcon("mdi:alarm");
+  configureMeasurement(rawRedSensor, "TCS Raw Red", "terrarium_tcs_raw_red");
+  configureMeasurement(rawGreenSensor, "TCS Raw Green", "terrarium_tcs_raw_green");
+  configureMeasurement(rawBlueSensor, "TCS Raw Blue", "terrarium_tcs_raw_blue");
+  configureMeasurement(rawClearSensor, "TCS Raw Clear", "terrarium_tcs_raw_clear");
+  configureMeasurement(lightLuxSensor, "Light Illuminance", "terrarium_light_lux", "lx", "illuminance");
+  configureMeasurement(airTemperatureSensor, "Air Temperature", "terrarium_air_temperature", "\xC2\xB0" "C", "temperature");
+  configureMeasurement(airHumiditySensor, "Air Humidity", "terrarium_air_humidity", "%", "humidity");
   rtcTimeSensor.setName("RTC Time");
   rtcTimeSensor.setObjectId("terrarium_rtc_time");
   rtcTimeSensor.setIcon("mdi:clock-outline");
-  rtcTimeSensor.setExpireAfter(RTC_ENTITY_EXPIRE_SECONDS);
-  rtcAvailableSensor.setName("RTC Available");
-  rtcAvailableSensor.setObjectId("terrarium_rtc_available");
-  rtcAvailableSensor.setIcon("mdi:clock-check-outline");
-  rtcAvailableSensor.setCurrentState(false);
-  lampExpectedStateSensor.setName("Lamp Expected State");
-  lampExpectedStateSensor.setObjectId("terrarium_light_expected_state");
-  lampExpectedStateSensor.setIcon("mdi:lightbulb-question-outline");
-  lampActualStateSensor.setName("Lamp Actual State");
-  lampActualStateSensor.setObjectId("terrarium_light_actual_state");
-  lampActualStateSensor.setIcon("mdi:lightbulb-check-outline");
-  lightColorTemperatureSensor.setName("Light Color Temperature");
-  lightColorTemperatureSensor.setObjectId("terrarium_light_color_temperature");
-  lightColorTemperatureSensor.setUnitOfMeasurement("K");
-  lightColorTemperatureSensor.setIcon("mdi:temperature-kelvin");
-  lightColorTemperatureSensor.setExpireAfter(TCS_ENTITY_EXPIRE_SECONDS);
-  lightLuxSensor.setName("Light Illuminance");
-  lightLuxSensor.setObjectId("terrarium_light_lux");
-  lightLuxSensor.setUnitOfMeasurement("lx");
-  lightLuxSensor.setDeviceClass("illuminance");
-  lightLuxSensor.setStateClass("measurement");
-  lightLuxSensor.setExpireAfter(TCS_ENTITY_EXPIRE_SECONDS);
-  lightSensorAvailableSensor.setName("Light Sensor Available");
-  lightSensorAvailableSensor.setObjectId("terrarium_light_sensor_available");
-  lightSensorAvailableSensor.setIcon("mdi:brightness-5");
-  lightSensorAvailableSensor.setCurrentState(false);
+  rtcTimeSensor.setExpireAfter(SENSOR_EXPIRE_SECONDS);
+  configureMeasurement(waterTemperatureSensor, "Water Temperature", "terrarium_water_temperature_c", "\xC2\xB0" "C", "temperature");
+  ntcStatusSensor.setName("NTC Status");
+  ntcStatusSensor.setObjectId("terrarium_water_temp_status");
+  waterLevelSensor.setName("Water Level");
+  waterLevelSensor.setObjectId("terrarium_water_level");
+  waterLevelSensor.setExpireAfter(SENSOR_EXPIRE_SECONDS);
+  configureMeasurement(waterFrequencySensor, "Water Level Raw Frequency", "terrarium_water_level_frequency", "Hz");
+  waterStatusSensor.setName("Water Level Status");
+  waterStatusSensor.setObjectId("terrarium_water_status");
+  configureMeasurement(fanPwmSensor, "Fan Effective PWM", "terrarium_fan_pwm_percent", "%");
+  configureMeasurement(fan1RpmSensor, "Fan 1 RPM", "terrarium_fan1_rpm", "rpm");
+  configureMeasurement(fan2RpmSensor, "Fan 2 RPM", "terrarium_fan2_rpm", "rpm");
+  fanStatusSensor.setName("Fan Status");
+  fanStatusSensor.setObjectId("terrarium_fan_status");
+  safeOutputsStatusSensor.setName("Safe Outputs Status");
+  safeOutputsStatusSensor.setObjectId("terrarium_safe_outputs_status");
 
-  airTemperatureSensor.setName("Air Temperature");
-  airTemperatureSensor.setObjectId("terrarium_air_temperature");
-  airTemperatureSensor.setUnitOfMeasurement("\xC2\xB0" "C");
-  airTemperatureSensor.setDeviceClass("temperature");
-  airTemperatureSensor.setStateClass("measurement");
-  airTemperatureSensor.setExpireAfter(SHT45_ENTITY_EXPIRE_SECONDS);
-  airHumiditySensor.setName("Air Humidity");
-  airHumiditySensor.setObjectId("terrarium_air_humidity");
-  airHumiditySensor.setUnitOfMeasurement("%");
-  airHumiditySensor.setDeviceClass("humidity");
-  airHumiditySensor.setStateClass("measurement");
-  airHumiditySensor.setExpireAfter(SHT45_ENTITY_EXPIRE_SECONDS);
-  sht45AvailableSensor.setName("SHT45 Available");
-  sht45AvailableSensor.setObjectId("terrarium_sht45_available");
-  sht45AvailableSensor.setIcon("mdi:thermometer-check");
-  sht45AvailableSensor.setCurrentState(false);
-  sht45StatusSensor.setName("SHT45 Measurement Status");
-  sht45StatusSensor.setObjectId("terrarium_sht45_status");
-  sht45StatusSensor.setIcon("mdi:thermometer-lines");
-
-  waterTemperatureCSensor.setName("Water Temperature Celsius");
-  waterTemperatureCSensor.setObjectId("terrarium_water_temperature_c");
-  waterTemperatureCSensor.setUnitOfMeasurement("\xC2\xB0" "C");
-  waterTemperatureCSensor.setDeviceClass("temperature");
-  waterTemperatureCSensor.setStateClass("measurement");
-  waterTemperatureCSensor.setExpireAfter(NTC_ENTITY_EXPIRE_SECONDS);
-  waterTemperatureFSensor.setName("Water Temperature Fahrenheit");
-  waterTemperatureFSensor.setObjectId("terrarium_water_temperature_f");
-  waterTemperatureFSensor.setUnitOfMeasurement("\xC2\xB0" "F");
-  waterTemperatureFSensor.setDeviceClass("temperature");
-  waterTemperatureFSensor.setStateClass("measurement");
-  waterTemperatureFSensor.setExpireAfter(NTC_ENTITY_EXPIRE_SECONDS);
-  waterTemperatureKSensor.setName("Water Temperature Kelvin");
-  waterTemperatureKSensor.setObjectId("terrarium_water_temperature_k");
-  waterTemperatureKSensor.setUnitOfMeasurement("K");
-  waterTemperatureKSensor.setDeviceClass("temperature");
-  waterTemperatureKSensor.setStateClass("measurement");
-  waterTemperatureKSensor.setExpireAfter(NTC_ENTITY_EXPIRE_SECONDS);
-  waterTempFaultSensor.setName("Water Temperature Fault");
-  waterTempFaultSensor.setObjectId("terrarium_water_temp_fault");
-  waterTempFaultSensor.setIcon("mdi:thermometer-alert");
-  waterTempFaultSensor.setCurrentState(true);
-  waterTempStatusSensor.setName("Water Temperature Status");
-  waterTempStatusSensor.setObjectId("terrarium_water_temp_status");
-  waterTempStatusSensor.setIcon("mdi:thermometer-lines");
-
-  fans.setName("Terrarium Fans");
-  fans.setObjectId("terrarium_fans");
-  fans.setIcon("mdi:fan");
-  fans.setSpeedRangeMin(fanMinEffectivePercent);
-  fans.setSpeedRangeMax(100);
-  fans.setCurrentState(false);
-  fans.setCurrentSpeed(0);
-  fans.onStateCommand(onFanStateCommand);
-  fans.onSpeedCommand(onFanSpeedCommand);
-  fanModeSelect.setName("Fan Mode");
-  fanModeSelect.setObjectId("terrarium_fan_mode");
-  fanModeSelect.setIcon("mdi:fan-auto");
-  fanModeSelect.setOptions("AUTO;MANUAL");
-  fanModeSelect.setCurrentState(static_cast<int8_t>(fanMode));
-  fanModeSelect.onCommand(onFanModeCommand);
-  fanManualPercentNumber.setName("Fan Manual Percent");
-  fanManualPercentNumber.setObjectId("terrarium_fan_manual_percent");
-  fanManualPercentNumber.setUnitOfMeasurement("%");
-  fanManualPercentNumber.setIcon("mdi:fan-speed-1");
-  fanManualPercentNumber.setMode(HANumber::ModeSlider);
-  fanManualPercentNumber.setMin(0);
-  fanManualPercentNumber.setMax(100);
-  fanManualPercentNumber.setStep(1);
-  fanManualPercentNumber.setCurrentState(selectedFanPercent);
-  fanManualPercentNumber.onCommand(onFanManualPercentCommand);
-  fanPwmPercentSensor.setName("Fan PWM");
-  fanPwmPercentSensor.setObjectId("terrarium_fan_pwm_percent");
-  fanPwmPercentSensor.setUnitOfMeasurement("%");
-  fanPwmPercentSensor.setStateClass("measurement");
-  fanPwmPercentSensor.setCurrentValue(static_cast<uint8_t>(0));
-  fanAutoTargetPercentSensor.setName("Fan Auto Target");
-  fanAutoTargetPercentSensor.setObjectId("terrarium_fan_auto_target_percent");
-  fanAutoTargetPercentSensor.setUnitOfMeasurement("%");
-  fanAutoTargetPercentSensor.setStateClass("measurement");
-  fanAutoTargetPercentSensor.setCurrentValue(static_cast<uint8_t>(0));
-  fanMinPwmPercentSensor.setName("Fan Minimum PWM");
-  fanMinPwmPercentSensor.setObjectId("terrarium_fan_min_pwm_percent");
-  fanMinPwmPercentSensor.setUnitOfMeasurement("%");
-  fanMinPwmPercentSensor.setStateClass("measurement");
-  fanMinPwmPercentSensor.setCurrentValue(fanMinEffectivePercent);
-  fanAutoFallbackSensor.setName("Fan Auto Fallback");
-  fanAutoFallbackSensor.setObjectId("terrarium_fan_auto_fallback");
-  fanAutoFallbackSensor.setIcon("mdi:fan-alert");
-  fanAutoFallbackSensor.setCurrentState(false);
-  fan1RpmSensor.setName("Fan 1 RPM");
-  fan1RpmSensor.setObjectId("terrarium_fan1_rpm");
-  fan1RpmSensor.setUnitOfMeasurement("rpm");
-  fan1RpmSensor.setStateClass("measurement");
-  fan2RpmSensor.setName("Fan 2 RPM");
-  fan2RpmSensor.setObjectId("terrarium_fan2_rpm");
-  fan2RpmSensor.setUnitOfMeasurement("rpm");
-  fan2RpmSensor.setStateClass("measurement");
-  fan1FaultSensor.setName("Fan 1 Fault");
-  fan1FaultSensor.setObjectId("terrarium_fan1_fault");
-  fan1FaultSensor.setIcon("mdi:fan-alert");
-  fan1FaultSensor.setCurrentState(false);
-  fan2FaultSensor.setName("Fan 2 Fault");
-  fan2FaultSensor.setObjectId("terrarium_fan2_fault");
-  fan2FaultSensor.setIcon("mdi:fan-alert");
-  fan2FaultSensor.setCurrentState(false);
-  eepromAvailableSensor.setName("EEPROM Available");
-  eepromAvailableSensor.setObjectId("terrarium_eeprom_available");
-  eepromAvailableSensor.setIcon("mdi:memory");
-  eepromAvailableSensor.setCurrentState(false);
-  eepromConfigValidSensor.setName("EEPROM Config Valid");
-  eepromConfigValidSensor.setObjectId("terrarium_eeprom_config_valid");
-  eepromConfigValidSensor.setIcon("mdi:file-check");
-  eepromConfigValidSensor.setCurrentState(false);
-  eepromStatusSensor.setName("EEPROM Status");
-  eepromStatusSensor.setObjectId("terrarium_eeprom_status");
-  eepromStatusSensor.setIcon("mdi:database-cog");
-  eepromBootCountSensor.setName("EEPROM Boot Count");
-  eepromBootCountSensor.setObjectId("terrarium_eeprom_boot_count");
-  eepromBootCountSensor.setStateClass("total_increasing");
-  eepromBootCountSensor.setCurrentValue(static_cast<uint32_t>(0));
-  eepromWriteCountSensor.setName("EEPROM Write Count");
-  eepromWriteCountSensor.setObjectId("terrarium_eeprom_write_count");
-  eepromWriteCountSensor.setStateClass("total_increasing");
-  eepromWriteCountSensor.setCurrentValue(static_cast<uint32_t>(0));
-  eepromSaveConfigButton.setName("EEPROM Save Config");
-  eepromSaveConfigButton.setObjectId("terrarium_eeprom_save_config");
-  eepromSaveConfigButton.setIcon("mdi:content-save");
-  eepromSaveConfigButton.onCommand(onEepromSaveConfigCommand);
-  eepromReloadConfigButton.setName("EEPROM Reload Config");
-  eepromReloadConfigButton.setObjectId("terrarium_eeprom_reload_config");
-  eepromReloadConfigButton.setIcon("mdi:database-refresh");
-  eepromReloadConfigButton.onCommand(onEepromReloadConfigCommand);
-  eepromDefaultsButton.setName("EEPROM Defaults");
-  eepromDefaultsButton.setObjectId("terrarium_eeprom_defaults");
-  eepromDefaultsButton.setIcon("mdi:restore");
-  eepromDefaultsButton.onCommand(onEepromDefaultsCommand);
-  pumpEnableSwitch.setName("Pump Maintenance Enable");
-  pumpEnableSwitch.setObjectId("terrarium_pump_enable");
-  pumpEnableSwitch.setIcon("mdi:water-pump");
-  pumpEnableSwitch.setCurrentState(false);
-  pumpEnableSwitch.onCommand(onPumpEnableCommand);
-  pumpCutoffActiveSensor.setName("Pump Cutoff Active");
-  pumpCutoffActiveSensor.setObjectId("terrarium_pump_cutoff_active");
-  pumpCutoffActiveSensor.setIcon("mdi:water-pump-off");
-  pumpCutoffActiveSensor.setCurrentState(false);
-  pumpActualStateSensor.setName("Pump Actual State");
-  pumpActualStateSensor.setObjectId("terrarium_pump_actual_state");
-  pumpActualStateSensor.setIcon("mdi:pump");
-  pumpActualStateSensor.setCurrentState(false);
-  waterSensorUnavailableWarningSensor.setName("Water Sensor Unavailable Warning");
-  waterSensorUnavailableWarningSensor.setObjectId("terrarium_water_sensor_unavailable_warning");
-  waterSensorUnavailableWarningSensor.setIcon("mdi:waves-alert");
-  waterSensorUnavailableWarningSensor.setCurrentState(true);
-
-  mqtt.onConnected(onMqttConnected);
-  mqtt.onDisconnected(onMqttDisconnected);
-  mqtt.onStateChanged(onMqttStateChanged);
-}
-
-bool configureLiquidSensor() {
-  pinMode(PIN_LIQUID_SENSOR, INPUT_PULLUP);
-  if (!pinSupportsExternalInterrupt(PIN_LIQUID_SENSOR)) {
-    if (Serial) {
-      Serial.println(F("ERROR: A1 does not map to an external interrupt."));
+  mqtt.onConnected([]() {
+    device.setAvailability(true);
+    pendingIdentityPublish = true;
+    pendingFullPublish = true;
+    pendingForcePublish = true;
+    mqttConnectedMs = millis();
+    pumpFeedbackAvailable = false;
+    pumpFeedbackRequestSequence++;
+    mqttDisconnectedSinceMs = 0;
+    mqttWasConnected = true;
+  });
+  mqtt.onDisconnected([]() {
+    if (latencyTestActive) {
+      abortLatencyTest("LATENCY_ABORTED_MQTT_LOST");
+      requestRelayOff(EVENT_RELAY_OFF_WITH_PUMP);
     }
-    return false;
-  }
-
-  attachInterrupt(PIN_LIQUID_SENSOR, liquidPulseIsr, FALLING);
-  liquidMeasurementStartedMs = millis();
-  lastLiquidPulseTotal = readPulseCount();
-
-  if (Serial) {
-    Serial.println(F("Liquid sensor interrupt attached on A1 falling edges."));
-  }
-  return true;
-}
-
-void configureIrOutput() {
-  digitalWrite(PIN_IR_SEND, LOW);
-  pinMode(PIN_IR_SEND, OUTPUT);
-  IrSender.begin(PIN_IR_SEND);
-  setLampExpectedState("UNKNOWN");
-  setLampActualState("UNKNOWN");
-
-  if (Serial) {
-    Serial.println(F("IRremote sender initialized on D3 with active-HIGH external driver."));
-  }
-}
-
-void configureTcsSensor() {
-  detachInterrupt(PIN_TCS_INT);
-  tcsInterruptAvailable = false;
-  digitalWrite(PIN_TCS_LED, LOW);
-  pinMode(PIN_TCS_LED, OUTPUT);
-  pinMode(PIN_TCS_INT, INPUT_PULLUP);
-
-  uint8_t sensorId = 0;
-  bool idAvailable =
-    readTcsRegister(TCS34725_ID, sensorId) &&
-    (sensorId == 0x44 || sensorId == 0x4D || sensorId == 0x10);
-  bool initialized =
-    idAvailable &&
-    tcs.begin(I2C_ADDRESS_TCS34725, &Wire);
-
-  if (initialized && pinSupportsExternalInterrupt(PIN_TCS_INT)) {
-    tcs.write8(TCS34725_PERS, TCS34725_PERS_NONE);
-    tcs.clearInterrupt();
-    attachInterrupt(PIN_TCS_INT, tcsDataReadyIsr, FALLING);
-    tcs.setInterrupt(true);
-    tcsInterruptAvailable = true;
-    latestTcsReadingMs = millis();
-    lastTcsHealthCheckMs = latestTcsReadingMs;
-  }
-
-  setTcsAvailable(initialized && tcsInterruptAvailable);
-  lightSensorAvailableSensor.setCurrentState(tcsAvailable);
-
-  if (Serial) {
-    Serial.print(F("TCS34725 initialization: "));
-    Serial.println(tcsAvailable ? F("ok") : F("failed"));
-    Serial.print(F("TCS34725 ID=0x"));
-    Serial.println(sensorId, HEX);
-    Serial.print(F("TCS34725 D4 commanded LOW; digital readback="));
-    Serial.println(digitalRead(PIN_TCS_LED) == LOW ? F("LOW") : F("HIGH"));
-    Serial.print(F("TCS34725 A7 data-ready interrupt: "));
-    Serial.println(tcsInterruptAvailable ? F("attached on A7") : F("unavailable"));
-  }
-}
-
-void updateTcsHealth() {
-  if (!i2cInitialized) {
-    return;
-  }
-
-  unsigned long nowMs = millis();
-  if (tcsAvailable) {
-    bool stale = nowMs - latestTcsReadingMs >= TCS_STALE_TIMEOUT_MS;
-    bool healthCheckDue =
-      nowMs - lastTcsHealthCheckMs >= TCS_HEALTH_CHECK_INTERVAL_MS;
-    if (!stale && !healthCheckDue) {
-      return;
+    if (mqttWasConnected) {
+      mqttDisconnectCount++;
+      mqttWasConnected = false;
     }
-
-    lastTcsHealthCheckMs = nowMs;
-    uint8_t sensorId = 0;
-    uint8_t status = 0;
-    bool idOk =
-      readTcsRegister(TCS34725_ID, sensorId) &&
-      (sensorId == 0x44 || sensorId == 0x4D || sensorId == 0x10);
-    bool statusOk = readTcsRegister(TCS34725_STATUS, status);
-
-    if (Serial) {
-      Serial.print(F("TCS34725,health,id_ok="));
-      Serial.print(idOk ? F("1") : F("0"));
-      Serial.print(F(",status_ok="));
-      Serial.print(statusOk ? F("1") : F("0"));
-      Serial.print(F(",avalid="));
-      Serial.print(statusOk && (status & TCS34725_STATUS_AVALID) ? F("1") : F("0"));
-      Serial.print(F(",aint="));
-      Serial.println(statusOk && (status & TCS34725_STATUS_AINT) ? F("1") : F("0"));
+    if (WiFi.status() == WL_CONNECTED && mqttDisconnectedSinceMs == 0) {
+      mqttDisconnectedSinceMs = millis();
     }
-
-    if (!idOk || !statusOk || stale) {
-      setTcsAvailable(false);
-      lastTcsRecoveryAttemptMs = nowMs;
-    }
-    return;
-  }
-
-  if (nowMs - lastTcsRecoveryAttemptMs < TCS_RECOVERY_INTERVAL_MS) {
-    return;
-  }
-
-  lastTcsRecoveryAttemptMs = nowMs;
-  configureTcsSensor();
+  });
 }
-
-void startSht45Initialization(unsigned long nowMs) {
-  lastSht45InitAttemptMs = nowMs;
-  sht45.begin(Wire, SHT45_ADDRESS);
-
-  int16_t error = sht45.softReset();
-  if (error != 0) {
-    sht45InitState = SHT45_READY_TO_INITIALIZE;
-    setSht45Available(false);
-    setSht45Status("INIT_ERROR", error);
-    printSht45Error(F("soft_reset"), error);
-    return;
-  }
-
-  sht45ResetStartedMs = nowMs;
-  sht45InitState = SHT45_WAITING_AFTER_RESET;
-  setSht45Status("INITIALIZING");
-}
-
-void configureSht45Sensor() {
-  startSht45Initialization(millis());
-}
-
-void updateSht45Initialization(unsigned long nowMs) {
-  if (sht45InitState == SHT45_READY_TO_INITIALIZE) {
-    if (nowMs - lastSht45InitAttemptMs >= SHT45_RETRY_INTERVAL_MS) {
-      startSht45Initialization(nowMs);
-    }
-    return;
-  }
-
-  if (sht45InitState != SHT45_WAITING_AFTER_RESET ||
-      nowMs - sht45ResetStartedMs < SHT45_RESET_WAIT_MS) {
-    return;
-  }
-
-  uint32_t serialNumber = 0;
-  int16_t error = sht45.serialNumber(serialNumber);
-  if (error != 0) {
-    sht45InitState = SHT45_READY_TO_INITIALIZE;
-    lastSht45InitAttemptMs = nowMs;
-    setSht45Available(false);
-    setSht45Status("INIT_ERROR", error);
-    printSht45Error(F("serial_number"), error);
-    return;
-  }
-
-  sht45InitState = SHT45_READY;
-  setSht45Available(true);
-  setSht45Status("READY");
-  lastSht45MeasurementMs = nowMs - SHT45_MEASUREMENT_INTERVAL_MS;
-
-  if (Serial) {
-    Serial.print(F("SHT45,serial_number="));
-    Serial.println(serialNumber);
-  }
-}
-
-void updateSht45Measurement() {
-  unsigned long nowMs = millis();
-  updateSht45Initialization(nowMs);
-
-  if (sht45InitState != SHT45_READY ||
-      nowMs - lastSht45MeasurementMs < SHT45_MEASUREMENT_INTERVAL_MS) {
-    return;
-  }
-
-  lastSht45MeasurementMs = nowMs;
-  float temperatureC = 0.0f;
-  float humidityPercent = 0.0f;
-  int16_t error = sht45.measureHighPrecision(temperatureC, humidityPercent);
-  if (error != 0) {
-    sht45InitState = SHT45_READY_TO_INITIALIZE;
-    lastSht45InitAttemptMs = nowMs;
-    setSht45Available(false);
-    setSht45Status("READ_ERROR", error);
-    updateFanControl(true);
-    printSht45Error(F("measure_high_precision"), error);
-    return;
-  }
-
-  bool firstReading = !hasSht45Reading;
-  latestAirTemperatureC = temperatureC;
-  latestAirHumidityPercent = humidityPercent;
-  hasSht45Reading = true;
-  setSht45Available(true);
-  setSht45Status("OK");
-  if (firstReading) {
-    pendingSht45Publish = true;
-  }
-  updateFanControl(true);
-
-  if (Serial) {
-    Serial.print(F("SHT45,temperature_c="));
-    Serial.print(latestAirTemperatureC, 1);
-    Serial.print(F(",humidity_percent="));
-    Serial.println(latestAirHumidityPercent, 1);
-  }
-}
-
-bool publishSht45Values(bool force) {
-  if (!mqtt.isConnected()) {
-    return false;
-  }
-
-  sht45AvailableSensor.setState(sht45Available, force);
-  sht45StatusSensor.setValue(sht45Status);
-
-  if (hasSht45Reading && sht45Available) {
-    airTemperatureSensor.setValue(latestAirTemperatureC, force);
-    airHumiditySensor.setValue(latestAirHumidityPercent, force);
-  }
-
-  return true;
-}
-
-void updateSht45Publish() {
-  unsigned long nowMs = millis();
-  if (!pendingSht45Publish &&
-      nowMs - lastSht45PublishMs < SHT45_PUBLISH_INTERVAL_MS) {
-    return;
-  }
-
-  bool force = true;
-  if (publishSht45Values(force)) {
-    pendingSht45Publish = false;
-    lastSht45PublishMs = nowMs;
-  }
-}
-
-void printTwoDigits(uint8_t value) {
-  if (value < 10) {
-    Serial.print('0');
-  }
-  Serial.print(value);
-}
-
-void printRtcDateTime(const DateTime& value) {
-  Serial.print(value.year());
-  Serial.print('-');
-  printTwoDigits(value.month());
-  Serial.print('-');
-  printTwoDigits(value.day());
-  Serial.print(' ');
-  printTwoDigits(value.hour());
-  Serial.print(':');
-  printTwoDigits(value.minute());
-  Serial.print(':');
-  printTwoDigits(value.second());
-}
-
-DateTime utcToTestLocal(uint32_t utcEpoch) {
-  return DateTime(utcEpoch + TEST_LOCAL_UTC_OFFSET_SECONDS);
-}
-
-DateTime nextDailyAlarm(const DateTime& now, uint8_t hour) {
-  DateTime target(now.year(), now.month(), now.day(), hour, 0, 0);
-  if (target.unixtime() <= now.unixtime()) {
-    target = DateTime(target.unixtime() + SECONDS_PER_DAY);
-  }
-  return target;
-}
-
-bool configureDailyAlarms() {
-  detachInterrupt(PIN_RTC_INT);
-  rtcInterruptAvailable = false;
-  clearRtcAlarmInterruptPending();
-
-  DateTime now;
-  if (!readRtcDateTime(now)) {
-    setRtcAvailable(false, "RTC_READ_FAILED");
-    return false;
-  }
-
-  rtc.disableAlarm(1);
-  rtc.disableAlarm(2);
-  rtc.clearAlarm(1);
-  rtc.clearAlarm(2);
-  rtc.writeSqwPinMode(DS3231_OFF);
-
-  morningAlarmTarget = nextDailyAlarm(now, MORNING_ALARM_HOUR);
-  afternoonAlarmTarget = nextDailyAlarm(now, AFTERNOON_ALARM_HOUR);
-
-  bool morningOk = rtc.setAlarm1(morningAlarmTarget, DS3231_A1_Date);
-  bool afternoonOk = rtc.setAlarm2(afternoonAlarmTarget, DS3231_A2_Date);
-  rtcAlarmsConfigured = morningOk && afternoonOk;
-
-  if (!rtcAlarmsConfigured) {
-    rtc.disableAlarm(1);
-    rtc.disableAlarm(2);
-    rtc.clearAlarm(1);
-    rtc.clearAlarm(2);
-  }
-
-  bool interruptReady = attachRtcAlarmInterrupt();
-  if (!interruptReady) {
-    rtcAlarmsConfigured = false;
-  }
-
-  return rtcAlarmsConfigured && interruptReady;
-}
-
-void printAlarmTargets() {
-  if (!Serial) {
-    return;
-  }
-
-  Serial.print(F("RTC Alarm1 07:00 target: "));
-  printRtcDateTime(morningAlarmTarget);
-  Serial.println();
-  Serial.print(F("RTC Alarm2 15:00 target: "));
-  printRtcDateTime(afternoonAlarmTarget);
-  Serial.println();
-}
-
-void configureRtcForNtp() {
-  pinMode(PIN_RTC_INT, INPUT_PULLUP);
-  detachInterrupt(PIN_RTC_INT);
-  rtcInterruptAvailable = false;
-  rtcAlarmsConfigured = false;
-
-  bool connected =
-    probeI2cAddress(I2C_ADDRESS_RTC) &&
-    rtc.begin(&Wire);
-  setRtcAvailable(connected, connected ? nullptr : "RTC_NOT_FOUND");
-
-  if (!connected) {
-    return;
-  }
-
-  if (!pinSupportsExternalInterrupt(PIN_RTC_INT)) {
-    setRtcStatus("RTC_INTERRUPT_UNAVAILABLE");
-    return;
-  }
-
-  rtc.disableAlarm(1);
-  rtc.disableAlarm(2);
-  rtc.clearAlarm(1);
-  rtc.clearAlarm(2);
-  rtc.writeSqwPinMode(DS3231_OFF);
-
-  if (digitalRead(PIN_RTC_INT) == LOW) {
-    setRtcStatus("RTC_INTERRUPT_STUCK_LOW");
-    return;
-  }
-
-  if (!attachRtcAlarmInterrupt()) {
-    setRtcStatus("RTC_INTERRUPT_STUCK_LOW");
-    return;
-  }
-  ntpSyncState = NTP_WAITING_FOR_WIFI;
-  lastSyncedUtcEpoch = 0;
-  bool timeInvalid = rtc.lostPower();
-  setRtcStatus(timeInvalid ? "RTC_TIME_INVALID" : "WAITING_FOR_NTP");
-
-  if (Serial) {
-    Serial.print(F("RTC connection: ok, lost_power="));
-    Serial.println(timeInvalid ? F("yes") : F("no"));
-    Serial.println(F("RTC D2 alarm interrupt attached on falling edges."));
-  }
-}
-
-void updateRtcRecovery() {
-  if (!i2cInitialized || rtcAvailable) {
-    return;
-  }
-
-  unsigned long nowMs = millis();
-  if (nowMs - lastRtcRecoveryAttemptMs < RTC_RECOVERY_INTERVAL_MS) {
-    return;
-  }
-
-  lastRtcRecoveryAttemptMs = nowMs;
-  configureRtcForNtp();
-}
-
-void stopNtpUdp() {
-  if (ntpUdpStarted) {
-    ntpUdp.stop();
-    ntpUdpStarted = false;
-  }
-}
-
-bool sendNtpRequest() {
-  if (!ntpUdpStarted) {
-    ntpUdpStarted = ntpUdp.begin(NTP_LOCAL_PORT) == 1;
-    if (!ntpUdpStarted) {
-      return false;
-    }
-  }
-
-  while (ntpUdp.parsePacket() > 0) {
-    while (ntpUdp.available() > 0) {
-      ntpUdp.read();
-    }
-  }
-
-  memset(ntpPacket, 0, sizeof(ntpPacket));
-  ntpPacket[0] = 0b00100011;
-  ntpPacket[1] = 0;
-  ntpPacket[2] = 6;
-  ntpPacket[3] = 0xEC;
-  ntpPacket[12] = 49;
-  ntpPacket[13] = 0x4E;
-  ntpPacket[14] = 49;
-  ntpPacket[15] = 52;
-
-  if (ntpUdp.beginPacket(AUTOTERRA_NTP_SERVER, NTP_SERVER_PORT) != 1) {
-    return false;
-  }
-
-  if (ntpUdp.write(ntpPacket, sizeof(ntpPacket)) != sizeof(ntpPacket)) {
-    ntpUdp.endPacket();
-    return false;
-  }
-
-  if (ntpUdp.endPacket() != 1) {
-    return false;
-  }
-
-  ntpRequestStartedMs = millis();
-  lastNtpAttemptMs = ntpRequestStartedMs;
-  ntpSyncState = NTP_WAITING_FOR_RESPONSE;
-  setRtcStatus("NTP_REQUEST_SENT");
-
-  if (Serial) {
-    Serial.print(F("NTP request sent to "));
-    Serial.println(AUTOTERRA_NTP_SERVER);
-  }
-  return true;
-}
-
-bool readNtpResponse(uint32_t& utcEpoch) {
-  int packetSize = ntpUdp.parsePacket();
-  if (packetSize < NTP_PACKET_SIZE) {
-    return false;
-  }
-
-  int bytesRead = ntpUdp.read(ntpPacket, sizeof(ntpPacket));
-  if (bytesRead < NTP_PACKET_SIZE) {
-    return false;
-  }
-
-  uint8_t leapIndicator = ntpPacket[0] >> 6;
-  uint8_t mode = ntpPacket[0] & 0x07;
-  uint8_t stratum = ntpPacket[1];
-  uint32_t ntpSeconds =
-    (static_cast<uint32_t>(ntpPacket[40]) << 24) |
-    (static_cast<uint32_t>(ntpPacket[41]) << 16) |
-    (static_cast<uint32_t>(ntpPacket[42]) << 8) |
-    static_cast<uint32_t>(ntpPacket[43]);
-
-  if (leapIndicator == 3 || (mode != 4 && mode != 5) ||
-      stratum == 0 || stratum > 15 ||
-      ntpSeconds <= NTP_TO_UNIX_EPOCH_SECONDS) {
-    return false;
-  }
-
-  utcEpoch = ntpSeconds - NTP_TO_UNIX_EPOCH_SECONDS;
-  return utcEpoch >= 1577836800UL;
-}
-
-void updateNtpSync() {
-  if (!rtcAvailable || !rtcInterruptAvailable) {
-    return;
-  }
-
-  unsigned long nowMs = millis();
-
-  if (ntpSyncState == NTP_SYNCED) {
-    if (nowMs - lastSuccessfulNtpSyncMs < NTP_RESYNC_INTERVAL_MS) {
-      return;
-    }
-    ntpSyncState = NTP_READY_TO_REQUEST;
-    lastNtpAttemptMs = nowMs - NTP_RETRY_INTERVAL_MS;
-  }
-
-  if (WiFi.status() != WL_CONNECTED) {
-    if (ntpSyncState == NTP_WAITING_FOR_RESPONSE) {
-      stopNtpUdp();
-    }
-    ntpSyncState = NTP_WAITING_FOR_WIFI;
-    return;
-  }
-
-
-  if (ntpSyncState == NTP_WAITING_FOR_WIFI) {
-    ntpSyncState = NTP_READY_TO_REQUEST;
-    lastNtpAttemptMs = nowMs - NTP_RETRY_INTERVAL_MS;
-  }
-
-  if (ntpSyncState == NTP_READY_TO_REQUEST &&
-      nowMs - lastNtpAttemptMs >= NTP_RETRY_INTERVAL_MS) {
-    lastNtpAttemptMs = nowMs;
-    if (!sendNtpRequest()) {
-      stopNtpUdp();
-      setRtcStatus("NTP_REQUEST_FAILED");
-    }
-    return;
-  }
-
-  if (ntpSyncState != NTP_WAITING_FOR_RESPONSE) {
-    return;
-  }
-
-  uint32_t utcEpoch = 0;
-  if (readNtpResponse(utcEpoch)) {
-    DateTime localTime = utcToTestLocal(utcEpoch);
-
-    rtc.adjust(localTime);
-    DateTime confirmedTime;
-    if (!readRtcDateTime(confirmedTime)) {
-      stopNtpUdp();
-      setRtcAvailable(false, "RTC_SYNC_VERIFY_FAILED");
-      return;
-    }
-
-    lastSyncedUtcEpoch = utcEpoch;
-    lastSuccessfulNtpSyncMs = nowMs;
-    stopNtpUdp();
-
-    if (!configureDailyAlarms()) {
-      ntpSyncState = NTP_READY_TO_REQUEST;
-      setRtcStatus("ALARM_SETUP_FAILED");
-      return;
-    }
-
-    ntpSyncState = NTP_SYNCED;
-    setRtcStatus("WAITING_FOR_ALARMS");
-
-    if (Serial) {
-      Serial.print(F("NTP UTC received; RTC test time (fixed UTC+02:00): "));
-      printRtcDateTime(localTime);
-      Serial.println();
-      printAlarmTargets();
-    }
-    return;
-  }
-
-  if (nowMs - ntpRequestStartedMs >= NTP_REQUEST_TIMEOUT_MS) {
-    stopNtpUdp();
-    ntpSyncState = NTP_READY_TO_REQUEST;
-    lastNtpAttemptMs = nowMs;
-    setRtcStatus("NTP_TIMEOUT");
-  }
-}
-void beginWifiAttempt(unsigned long nowMs) {
-  if (!wifiModuleAvailable) {
-    return;
-  }
-
-  lastWifiAttemptMs = nowMs;
-  if (Serial) {
-    Serial.print(F("Starting WiFi connection attempt for SSID: "));
-    Serial.println(AUTOTERRA_WIFI_SSID);
-  }
+void beginWifiAttempt(unsigned long now) {
+  if (!wifiModuleAvailable) return;
+  lastWifiAttemptMs = now;
   WiFi.begin(AUTOTERRA_WIFI_SSID, AUTOTERRA_WIFI_PASSWORD);
 }
-
 void updateWifi() {
-  if (!wifiModuleAvailable) {
+  int status = WiFi.status();
+  if (status == WL_NO_MODULE) {
+    wifiModuleAvailable = false;
     return;
   }
-
-  unsigned long nowMs = millis();
-  int currentStatus = WiFi.status();
-  if (currentStatus != lastWifiStatus) {
-    lastWifiStatus = currentStatus;
-    if (Serial) {
-      Serial.print(F("WiFi status changed: "));
-      Serial.println(currentStatus);
-      if (currentStatus == WL_CONNECTED) {
-        printWifiStatus();
-      }
-    }
+  if (lastWifiStatus == WL_CONNECTED && status != WL_CONNECTED) {
+    wifiDisconnectCount++;
+    pendingFullPublish = true;
   }
-
-  if (currentStatus != WL_CONNECTED &&
-      (lastWifiAttemptMs == 0 || nowMs - lastWifiAttemptMs >= AUTOTERRA_WIFI_RECONNECT_INTERVAL_MS)) {
-    beginWifiAttempt(nowMs);
+  lastWifiStatus = status;
+  if (status != WL_CONNECTED &&
+      (lastWifiAttemptMs == 0 ||
+       millis() - lastWifiAttemptMs >= AUTOTERRA_WIFI_RECONNECT_INTERVAL_MS)) {
+    beginWifiAttempt(millis());
   }
 }
-
 void ensureMqttStarted() {
-  if (mqttStarted || WiFi.status() != WL_CONNECTED) {
+  if (mqttStarted || WiFi.status() != WL_CONNECTED) return;
+  mqttStarted = mqtt.begin(
+    AUTOTERRA_MQTT_HOST, AUTOTERRA_MQTT_PORT,
+    optionalCredential(AUTOTERRA_MQTT_USERNAME),
+    optionalCredential(AUTOTERRA_MQTT_PASSWORD));
+  if (mqttStarted && !mqtt.isConnected()) mqttDisconnectedSinceMs = millis();
+}
+void hardRecoverMqtt() {
+  mqtt.disconnect();
+  wifiClient.stop();
+  mqttStarted = false;
+  mqttDisconnectedSinceMs = 0;
+  mqttRecoveryCount++;
+  pendingFullPublish = true;
+}
+void updateMqtt() {
+  if (WiFi.status() != WL_CONNECTED) {
+    mqttDisconnectedSinceMs = 0;
     return;
   }
-
-  mqttStarted = mqtt.begin(
-    AUTOTERRA_MQTT_HOST,
-    AUTOTERRA_MQTT_PORT,
-    optionalCredential(AUTOTERRA_MQTT_USERNAME),
-    optionalCredential(AUTOTERRA_MQTT_PASSWORD)
-  );
-
-  if (Serial) {
-    Serial.print(F("MQTT begin: "));
-    Serial.println(mqttStarted ? F("ok") : F("failed"));
+  ensureMqttStarted();
+  if (!mqttStarted) return;
+  mqtt.loop();
+  if (mqtt.isConnected()) {
+    mqttDisconnectedSinceMs = 0;
+    mqttWasConnected = true;
+    return;
   }
+  unsigned long now = millis();
+  if (mqttDisconnectedSinceMs == 0) mqttDisconnectedSinceMs = now;
+  else if (now - mqttDisconnectedSinceMs >= MQTT_HARD_RECOVERY_MS) hardRecoverMqtt();
 }
-
-void updateMqtt() {
-  if (mqttStarted && WiFi.status() == WL_CONNECTED) {
-    mqtt.loop();
-  }
+void otaForcedOff() {
+  if (latencyTestActive) abortLatencyTest("LATENCY_ABORTED_OTA");
+  pumpCommandTargetOn = false;
+  forceButtonLow();
+  delay(100);
+  setButtonHardware(true);
+  delay(PUMP_OFF_PULSE_MS);
+  setButtonHardware(false);
+  pulseState = PULSE_IDLE;
+  pumpFeedbackRequestSequence++;
+  copyText(relayLastEdge, sizeof(relayLastEdge), "OTA_OFF_PULSE");
+  setPumpStatus("OTA_FORCED_OFF");
 }
-
 void onOtaStart() {
   disableWatchdog();
+  otaForcedOff();
 }
-
-void onOtaError(int code, const char* message) {
-  (void)code;
-  (void)message;
+void onOtaError(int, const char*) {
   enableWatchdog();
   feedWatchdog();
 }
-
 void beforeOtaApply() {
-  // InternalStorage applies the sketch with interrupts disabled. Keep the
-  // watchdog stopped until the flash copy resets into the new sketch.
+  otaForcedOff();
   disableWatchdog();
 }
-
-void ensureOtaStarted() {
-  if (otaStarted || WiFi.status() != WL_CONNECTED) {
-    return;
-  }
-
-  ArduinoOTA.onStart(onOtaStart);
-  ArduinoOTA.onError(onOtaError);
-  ArduinoOTA.beforeApply(beforeOtaApply);
-  ArduinoOTA.begin(
-    WiFi.localIP(),
-    AUTOTERRA_OTA_HOSTNAME,
-    AUTOTERRA_OTA_PASSWORD,
-    InternalStorage
-  );
-  otaStarted = true;
-
-  if (Serial) {
-    Serial.print(F("ArduinoOTA ready as "));
-    Serial.print(AUTOTERRA_OTA_HOSTNAME);
-    Serial.print(F(" at "));
-    Serial.println(WiFi.localIP());
-  }
-}
-
 void updateOta() {
   if (otaStarted && WiFi.status() != WL_CONNECTED) {
     ArduinoOTA.end();
     otaStarted = false;
-    if (Serial) {
-      Serial.println(F("ArduinoOTA stopped because WiFi disconnected."));
+  }
+  if (!otaStarted && WiFi.status() == WL_CONNECTED) {
+    ArduinoOTA.onStart(onOtaStart);
+    ArduinoOTA.onError(onOtaError);
+    ArduinoOTA.beforeApply(beforeOtaApply);
+    ArduinoOTA.begin(
+      WiFi.localIP(), AUTOTERRA_OTA_HOSTNAME,
+      AUTOTERRA_OTA_PASSWORD, InternalStorage);
+    otaStarted = true;
+  }
+  if (otaStarted) ArduinoOTA.poll();
+}
+void formatUptime(char* output, size_t size) {
+  uint64_t totalMinutes = uptimeMilliseconds / 60000ULL;
+  uint64_t hours = totalMinutes / 60ULL;
+  uint8_t minutes = static_cast<uint8_t>(totalMinutes % 60ULL);
+  char reversedHours[21] = {};
+  uint8_t digits = 0;
+  do {
+    reversedHours[digits++] = static_cast<char>('0' + (hours % 10ULL));
+    hours /= 10ULL;
+  } while (hours > 0 && digits < sizeof(reversedHours));
+  if (static_cast<size_t>(digits) + 4 > size) {
+    if (size > 0) output[0] = '\0';
+    return;
+  }
+  size_t index = 0;
+  while (digits > 0) output[index++] = reversedHours[--digits];
+  output[index++] = ':';
+  output[index++] = static_cast<char>('0' + minutes / 10);
+  output[index++] = static_cast<char>('0' + minutes % 10);
+  output[index] = '\0';
+}
+unsigned long relayRemainingSeconds() {
+  if (!pumpFeedbackKnown || !pumpFeedbackOn || relayOnStartedMs == 0) return 0;
+  unsigned long elapsed = millis() - relayOnStartedMs;
+  if (elapsed >= RELAY_AUTO_OFF_MS) return 0;
+  return (RELAY_AUTO_OFF_MS - elapsed + 999UL) / 1000UL;
+}
+void refreshSafeOutputStatus() {
+  bool safe = digitalRead(PIN_IR_SEND) == LOW &&
+    digitalRead(PIN_TCS_LED) == LOW &&
+    digitalRead(PIN_FAN_PWM) == HIGH;
+  copyText(safeOutputsStatus, sizeof(safeOutputsStatus),
+    safe ? "SAFE" : "UNEXPECTED_OUTPUT_STATE");
+}
+void publishAll(bool force) {
+  if (!mqtt.isConnected()) return;
+  refreshSafeOutputStatus();
+  pumpRelayCommandSwitch.setState(pumpCommandTargetOn, force);
+  pumpConnectedSwitch.setState(pumpConnected, force);
+  relayOutputStateSensor.setState(relayOn, force);
+  if (pumpFeedbackKnown) pumpFeedbackSwitch.setState(pumpFeedbackOn, force);
+  pumpTestStatusSensor.setValue(pumpTestStatus);
+  relayEventSequenceSensor.setValue(relayEventSequence, force);
+  relayObservationActiveSensor.setState(observationActive, force);
+  relayLastEdgeSensor.setValue(relayLastEdge);
+  relayAutoOffRemainingSensor.setValue(relayRemainingSeconds(), force);
+  relayEventErrorDeltaSensor.setValue(relayEventErrorDelta, force);
+  pumpFeedbackRequestSequenceSensor.setValue(pumpFeedbackRequestSequence, force);
+  pumpFeedbackLatencyLastSensor.setValue(pumpFeedbackLatencyLastMs, force);
+  pumpFeedbackLatencyMaxSensor.setValue(pumpFeedbackLatencyMaxMs, force);
+  pumpFeedbackLatencySamplesSensor.setValue(pumpFeedbackLatencySampleCount, force);
+  pumpFeedbackTimeoutCountSensor.setValue(pumpFeedbackTimeoutCount, force);
+  pumpLatencyTestProgressSensor.setValue(latencyTestProgress);
+
+  char uptime[28] = {};
+  formatUptime(uptime, sizeof(uptime));
+  uptimeSensor.setValue(uptime);
+  resetCauseSensor.setValue(resetCause);
+  lastWatchdogPhaseSensor.setValue(lastWatchdogPhase);
+  bootCountSensor.setValue(bootCount, force);
+  if (WiFi.status() == WL_CONNECTED) wifiRssiSensor.setValue(WiFi.RSSI(), force);
+  wifiDisconnectCountSensor.setValue(wifiDisconnectCount, force);
+  mqttDisconnectCountSensor.setValue(mqttDisconnectCount, force);
+  mqttRecoveryCountSensor.setValue(mqttRecoveryCount, force);
+  i2cBusRecoveryCountSensor.setValue(i2cBusRecoveryCount, force);
+
+  HABinarySensor* availability[] = {
+    &tcsAvailableSensor, &shtAvailableSensor, &rtcAvailableSensor, &eepromAvailableSensor
+  };
+  HASensor* statuses[] = {
+    &tcsStatusSensor, &shtStatusSensor, &rtcStatusSensor, &eepromStatusSensor
+  };
+  HASensorNumber* errors[] = {
+    &tcsErrorCountSensor, &shtErrorCountSensor, &rtcErrorCountSensor, &eepromErrorCountSensor
+  };
+  for (uint8_t i = 0; i < DEVICE_COUNT; i++) {
+    availability[i]->setState(health[i].available, force);
+    statuses[i]->setValue(health[i].status);
+    errors[i]->setValue(health[i].errors, force);
+  }
+  unsigned long now = millis();
+  if (hasTcsReading && health[DEVICE_TCS].available &&
+      now - latestTcsMs <= SENSOR_EXPIRE_SECONDS * 1000UL) {
+    rawRedSensor.setValue(latestTcs.red, force);
+    rawGreenSensor.setValue(latestTcs.green, force);
+    rawBlueSensor.setValue(latestTcs.blue, force);
+    rawClearSensor.setValue(latestTcs.clear, force);
+    lightLuxSensor.setValue(latestTcs.lux, force);
+  }
+  if (hasShtReading && health[DEVICE_SHT].available &&
+      now - latestShtMs <= SENSOR_EXPIRE_SECONDS * 1000UL) {
+    airTemperatureSensor.setValue(latestAirTemperatureC, force);
+    airHumiditySensor.setValue(latestHumidity, force);
+  }
+  if (hasRtcReading && health[DEVICE_RTC].available &&
+      now - latestRtcMs <= SENSOR_EXPIRE_SECONDS * 1000UL) {
+    rtcTimeSensor.setValue(latestRtcTime);
+  }
+  if (hasNtcReading && now - latestNtcMs <= SENSOR_EXPIRE_SECONDS * 1000UL) {
+    waterTemperatureSensor.setValue(latestWaterTemperatureC, force);
+  }
+  ntcStatusSensor.setValue(ntcStatus);
+  if (hasLiquidReading) {
+    waterLevelSensor.setValue(waterLevelName(latestWaterLevel));
+    if (latestWaterLevel != LEVEL_UNKNOWN) {
+      waterFrequencySensor.setValue(latestWaterFrequencyHz, force);
     }
-    return;
   }
-
-  ensureOtaStarted();
-  if (otaStarted) {
-    ArduinoOTA.poll();
-  }
+  waterStatusSensor.setValue(waterStatus);
+  fanPwmSensor.setValue(0, force);
+  fan1RpmSensor.setValue(latestFan1Rpm, force);
+  fan2RpmSensor.setValue(latestFan2Rpm, force);
+  fanStatusSensor.setValue(fanStatus);
+  safeOutputsStatusSensor.setValue(safeOutputsStatus);
+  pendingFullPublish = false;
+  lastEventPublishMs = now;
+  if (force) lastPublishMs = now;
 }
-
-void updateLiquidSensor() {
-  if (!liquidInterruptAvailable) {
-    return;
+void updatePublishing() {
+  if (!mqtt.isConnected()) return;
+  unsigned long now = millis();
+  removeLegacyDiscovery();
+  if (now - mqttConnectedMs < MQTT_POST_CONNECT_PUBLISH_DELAY_MS) return;
+  if (pendingIdentityPublish && sketchIdentitySensor.setValue(SKETCH_IDENTITY)) {
+    pendingIdentityPublish = false;
   }
-
-  unsigned long nowMs = millis();
-  unsigned long elapsedMs = nowMs - liquidMeasurementStartedMs;
-  if (elapsedMs < LIQUID_MEASUREMENT_WINDOW_MS) {
-    return;
+  if (pendingWaterUnknown && waterLevelSensor.setValue("UNKNOWN")) {
+    pendingWaterUnknown = false;
   }
-
-  unsigned long pulseTotal = readPulseCount();
-  unsigned long pulses = pulseTotal - lastLiquidPulseTotal;
-  latestRawFrequencyHz = static_cast<float>(pulses) / (static_cast<float>(elapsedMs) / 1000.0f);
-  addFilterSample(latestRawFrequencyHz);
-  latestFilteredFrequencyHz = filteredFrequencyHz();
-  latestClassification = classifyFrequency(latestRawFrequencyHz);
-  hasLiquidReading = true;
-  firstPumpWaterCheckDone = true;
-
-  if (Serial) {
-    Serial.print(F("LIQUID,raw_hz="));
-    Serial.print(latestRawFrequencyHz, 1);
-    Serial.print(F(",filtered_hz="));
-    Serial.print(latestFilteredFrequencyHz, 1);
-    Serial.print(F(",level="));
-    Serial.print(latestClassification.name);
-    Serial.print(F(",water_height_mm="));
-    if (latestClassification.hasWaterHeight) {
-      Serial.println(latestClassification.waterHeightMm, 1);
-    } else {
-      Serial.println(F("unavailable"));
+  if (pendingRecoveredMeasurementPublish &&
+      now - lastEventPublishMs >= MQTT_EVENT_PUBLISH_MIN_INTERVAL_MS) {
+    bool published = true;
+    if (hasNtcReading) {
+      published = waterTemperatureSensor.setValue(latestWaterTemperatureC, true) && published;
     }
+    published = fan1RpmSensor.setValue(latestFan1Rpm, true) && published;
+    published = fan2RpmSensor.setValue(latestFan2Rpm, true) && published;
+    if (published) pendingRecoveredMeasurementPublish = false;
+    lastEventPublishMs = now;
   }
-
-  liquidMeasurementStartedMs = nowMs;
-  lastLiquidPulseTotal = pulseTotal;
-}
-
-// Adafruit's interrupt example reads the completed integration directly so no
-// additional integration-time delay is introduced by getRawData().
-void getRawData_noDelay(uint16_t* red,
-                        uint16_t* green,
-                        uint16_t* blue,
-                        uint16_t* clear) {
-  *clear = tcs.read16(TCS34725_CDATAL);
-  *red = tcs.read16(TCS34725_RDATAL);
-  *green = tcs.read16(TCS34725_GDATAL);
-  *blue = tcs.read16(TCS34725_BDATAL);
-}
-
-void calculateTcsColorMetrics(TcsReading& reading) {
-  uint32_t rgbSum =
-    static_cast<uint32_t>(reading.red) +
-    static_cast<uint32_t>(reading.green) +
-    static_cast<uint32_t>(reading.blue);
-
-  if (rgbSum > 0) {
-    reading.redPercent = (100.0f * reading.red) / rgbSum;
-    reading.greenPercent = (100.0f * reading.green) / rgbSum;
-    reading.bluePercent = (100.0f * reading.blue) / rgbSum;
-  } else {
-    reading.redPercent = 0.0f;
-    reading.greenPercent = 0.0f;
-    reading.bluePercent = 0.0f;
-  }
-
-  // Same empirical RGB-to-XYZ correlation used by Adafruit's CCT helper.
-  float xTristimulus =
-    (-0.14282f * reading.red) +
-    (1.54924f * reading.green) +
-    (-0.95641f * reading.blue);
-  float yTristimulus =
-    (-0.32466f * reading.red) +
-    (1.57837f * reading.green) +
-    (-0.73191f * reading.blue);
-  float zTristimulus =
-    (-0.68202f * reading.red) +
-    (0.77073f * reading.green) +
-    (0.56332f * reading.blue);
-  float tristimulusSum = xTristimulus + yTristimulus + zTristimulus;
-
-  reading.chromaticityX = 0.0f;
-  reading.chromaticityY = 0.0f;
-  if (tristimulusSum > 0.0f) {
-    float chromaticityX = xTristimulus / tristimulusSum;
-    float chromaticityY = yTristimulus / tristimulusSum;
-    if (chromaticityX >= 0.0f && chromaticityX <= 1.0f &&
-        chromaticityY >= 0.0f && chromaticityY <= 1.0f &&
-        chromaticityX + chromaticityY <= 1.0f) {
-      reading.chromaticityX = chromaticityX;
-      reading.chromaticityY = chromaticityY;
-    }
+  bool periodicPublish = now - lastPublishMs >= SENSOR_PUBLISH_INTERVAL_MS;
+  bool forcePublish = pendingForcePublish || periodicPublish;
+  bool eventPublishDue = pendingFullPublish &&
+    now - lastEventPublishMs >= MQTT_EVENT_PUBLISH_MIN_INTERVAL_MS;
+  if (forcePublish || eventPublishDue) {
+    publishAll(forcePublish);
+    if (forcePublish) pendingForcePublish = false;
   }
 }
-void updateTcsSensor() {
-  if (!tcsAvailable || !tcsInterruptAvailable || !tcsInterruptIsPending()) {
-    return;
-  }
-
-  clearTcsInterruptPending();
-  getRawData_noDelay(
-    &latestTcsReading.red,
-    &latestTcsReading.green,
-    &latestTcsReading.blue,
-    &latestTcsReading.clear
-  );
-  calculateTcsColorMetrics(latestTcsReading);
-  latestTcsReading.colorTemperatureK = tcs.calculateColorTemperature_dn40(
-    latestTcsReading.red,
-    latestTcsReading.green,
-    latestTcsReading.blue,
-    latestTcsReading.clear
-  );
-  latestTcsReading.lux = tcs.calculateLux(
-    latestTcsReading.red,
-    latestTcsReading.green,
-    latestTcsReading.blue
-  );
-  hasTcsReading = true;
-  latestTcsReadingMs = millis();
-  tcsReadingSequence++;
-  tcs.clearInterrupt();
+void updateSerial() {
+  if (!Serial || millis() - lastSerialMs < SENSOR_PUBLISH_INTERVAL_MS) return;
+  lastSerialMs = millis();
+  Serial.print(F("STATUS,relay="));
+  Serial.print(relayOn ? 1 : 0);
+  Serial.print(F(",pump_context="));
+  Serial.print(pumpConnected ? 1 : 0);
+  Serial.print(F(",event="));
+  Serial.print(eventName(currentEvent));
+  Serial.print(F(",event_delta="));
+  Serial.print(relayEventErrorDelta);
+  Serial.print(F(",wifi="));
+  Serial.print(WiFi.status());
+  Serial.print(F(",mqtt="));
+  Serial.println(mqtt.isConnected() ? 1 : 0);
 }
-
-
-uint16_t lampVerificationThreshold(uint16_t baselineClear) {
-  uint32_t relativeThreshold =
-    (static_cast<uint32_t>(baselineClear) * LAMP_VERIFY_MIN_CHANGE_PERCENT + 99UL) / 100UL;
-  return relativeThreshold > LAMP_VERIFY_MIN_CLEAR_DELTA
-    ? static_cast<uint16_t>(relativeThreshold)
-    : LAMP_VERIFY_MIN_CLEAR_DELTA;
-}
-
-void startLampVerification(PendingIrAction action,
-                           uint16_t baselineClear,
-                           uint16_t baselineLux,
-                           uint32_t baselineSequence) {
-  lampVerificationAction = action;
-  lampVerificationBaselineClear = baselineClear;
-  lampVerificationBaselineLux = baselineLux;
-  lampVerificationBaselineSequence = baselineSequence;
-  lampVerificationStartedMs = millis();
-  lampVerificationPending = true;
-  setLampActualState("UNKNOWN");
-
-  if (Serial) {
-    Serial.print(F("TCS,lamp_verify_started,expected="));
-    Serial.print(action == IR_ACTION_EXPECT_ON ? F("ON") : F("OFF"));
-    Serial.print(F(",baseline_clear="));
-    Serial.print(baselineClear);
-    Serial.print(F(",baseline_lux="));
-    Serial.println(baselineLux);
-  }
-}
-
-void updateIrOutput() {
-  PendingIrAction action = pendingIrAction;
-  if (action == IR_ACTION_NONE) {
-    return;
-  }
-
-  pendingIrAction = IR_ACTION_NONE;
-  bool canVerify = hasTcsReading && tcsAvailable && tcsInterruptAvailable;
-  uint16_t baselineClear = latestTcsReading.clear;
-  uint16_t baselineLux = latestTcsReading.lux;
-  uint32_t baselineSequence = tcsReadingSequence;
-
-  IrSender.sendNEC(IR_TOGGLE_ADDRESS, IR_TOGGLE_COMMAND, IR_TOGGLE_REPEATS);
-
-  const char* expectedState =
-    action == IR_ACTION_EXPECT_ON ? "ON" : "OFF";
-  setLampExpectedState(expectedState);
-
-  if (canVerify) {
-    startLampVerification(action, baselineClear, baselineLux, baselineSequence);
-  } else {
-    lampVerificationPending = false;
-    lampVerificationAction = IR_ACTION_NONE;
-    setLampActualState("UNKNOWN");
-    setRtcStatus("LAMP_VERIFY_NO_TCS");
-  }
-
-  if (Serial) {
-    Serial.print(F("IR,protocol=NEC,address=0x"));
-    Serial.print(IR_TOGGLE_ADDRESS, HEX);
-    Serial.print(F(",command=0x"));
-    Serial.print(IR_TOGGLE_COMMAND, HEX);
-    Serial.print(F(",repeats="));
-    Serial.print(IR_TOGGLE_REPEATS);
-    Serial.print(F(",expected_state="));
-    Serial.println(expectedState);
-  }
-}
-
-void updateLampVerification() {
-  if (!lampVerificationPending) {
-    return;
-  }
-
-  unsigned long elapsedMs = millis() - lampVerificationStartedMs;
-  bool hasNewReading =
-    hasTcsReading && tcsReadingSequence != lampVerificationBaselineSequence;
-  bool hasSettledReading =
-    hasNewReading &&
-    latestTcsReadingMs - lampVerificationStartedMs >= LAMP_VERIFY_SETTLE_MS;
-
-  if (!hasSettledReading) {
-    if (elapsedMs >= LAMP_VERIFY_TIMEOUT_MS) {
-      lampVerificationPending = false;
-      lampVerificationAction = IR_ACTION_NONE;
-      setRtcStatus("LAMP_VERIFY_NO_TCS_DATA");
-      setLampActualState("UNKNOWN");
-    }
-    return;
-  }
-
-  int32_t clearDelta =
-    static_cast<int32_t>(latestTcsReading.clear) -
-    static_cast<int32_t>(lampVerificationBaselineClear);
-  int32_t luxDelta =
-    static_cast<int32_t>(latestTcsReading.lux) -
-    static_cast<int32_t>(lampVerificationBaselineLux);
-  uint16_t threshold =
-    lampVerificationThreshold(lampVerificationBaselineClear);
-
-  bool expectedOn = lampVerificationAction == IR_ACTION_EXPECT_ON;
-  bool verified = expectedOn
-    ? clearDelta >= static_cast<int32_t>(threshold)
-    : clearDelta <= -static_cast<int32_t>(threshold);
-
-  lampVerificationPending = false;
-  lampVerificationAction = IR_ACTION_NONE;
-
-  const char* verifiedState =
-    verified ? (expectedOn ? "ON" : "OFF") : "UNKNOWN";
-  const char* verificationStatus = verified
-    ? (expectedOn ? "LAMP_ON_VERIFIED" : "LAMP_OFF_VERIFIED")
-    : (expectedOn ? "LAMP_ON_VERIFY_FAILED" : "LAMP_OFF_VERIFY_FAILED");
-
-  if (Serial) {
-    Serial.print(F("TCS,lamp_verify_result,expected="));
-    Serial.print(expectedOn ? F("ON") : F("OFF"));
-    Serial.print(F(",baseline_clear="));
-    Serial.print(lampVerificationBaselineClear);
-    Serial.print(F(",current_clear="));
-    Serial.print(latestTcsReading.clear);
-    Serial.print(F(",clear_delta="));
-    Serial.print(clearDelta);
-    Serial.print(F(",threshold="));
-    Serial.print(threshold);
-    Serial.print(F(",lux_delta="));
-    Serial.print(luxDelta);
-    Serial.print(F(",result="));
-    Serial.println(verified ? F("VERIFIED") : F("FAILED"));
-  }
-
-  setRtcStatus(verificationStatus);
-  setLampActualState(verifiedState);
-}
-
-void updateRtcAlarms() {
-  if (!rtcAvailable || !rtcInterruptAvailable || !rtcAlarmsConfigured ||
-      !consumeRtcAlarmInterrupt()) {
-    return;
-  }
-
-  uint8_t rtcStatusRegister = 0;
-  if (!readI2cRegisters(I2C_ADDRESS_RTC, 0x0F, &rtcStatusRegister, 1)) {
-    setRtcAvailable(false, "RTC_ALARM_READ_FAILED");
-    return;
-  }
-
-  bool morningFired = (rtcStatusRegister & 0x01) != 0;
-  bool afternoonFired = (rtcStatusRegister & 0x02) != 0;
-
-  if (!morningFired && !afternoonFired) {
-    if (Serial) {
-      Serial.println(F("RTC,interrupt_without_alarm_flag=1"));
-    }
-    return;
-  }
-
-  rtc.clearAlarm(1);
-  rtc.clearAlarm(2);
-
-  const char* alarmStatus = "IR_AMBIGUOUS_ALARMS";
-  if (morningFired && afternoonFired) {
-    alarmStatus = "IR_AMBIGUOUS_ALARMS";
-    setLampExpectedState("UNKNOWN");
-  } else if (morningFired) {
-    alarmStatus = queueIrToggle(IR_ACTION_EXPECT_ON)
-      ? "Alarm 07:00"
-      : "IR_QUEUE_BUSY";
-  } else if (afternoonFired) {
-    alarmStatus = queueIrToggle(IR_ACTION_EXPECT_OFF)
-      ? "Alarm 15:00"
-      : "IR_QUEUE_BUSY";
-  }
-
-  if (!configureDailyAlarms()) {
-    setRtcStatus("ALARM_REARM_FAILED");
-    return;
-  }
-
-  setRtcStatus(alarmStatus);
-
-  if (Serial) {
-    Serial.print(F("RTC alarm interrupt: alarm1="));
-    Serial.print(morningFired ? F("set") : F("not_set"));
-    Serial.print(F(", alarm2="));
-    Serial.print(afternoonFired ? F("set") : F("not_set"));
-    Serial.print(F(", D2_after_clear="));
-    Serial.println(digitalRead(PIN_RTC_INT) == HIGH ? F("HIGH") : F("LOW"));
-    printAlarmTargets();
-  }
-}
-
-bool restartI2cSubsystem(const char* reason) {
-  i2cSubsystemConfigured = false;
-  stopNtpUdp();
-  setSht45Available(false);
-  setSht45Status(reason);
-  sht45InitState = SHT45_READY_TO_INITIALIZE;
-  setTcsAvailable(false);
-  setRtcAvailable(false, reason);
-  eepromAvailable = false;
-  setEepromStatus(reason);
-
-  if (!recoverAndStartI2cBus()) {
-    setSht45Status("I2C_BUS_STUCK");
-    setRtcAvailable(false, "I2C_BUS_STUCK");
-    eepromAvailable = false;
-    setEepromStatus("I2C_BUS_STUCK");
-    return false;
-  }
-
-  configureEepromPersistence();
-  configureSht45Sensor();
-  configureTcsSensor();
-  configureRtcForNtp();
-  i2cSubsystemConfigured = true;
-  allI2cUnavailableSinceMs = 0;
-  return true;
-}
-
-void updateI2cRuntimeRecovery() {
-  if (!i2cInitialized || !i2cSubsystemConfigured) {
-    return;
-  }
-
-  unsigned long nowMs = millis();
-  if (sht45Available || tcsAvailable || rtcAvailable) {
-    allI2cUnavailableSinceMs = 0;
-    return;
-  }
-
-  if (allI2cUnavailableSinceMs == 0) {
-    allI2cUnavailableSinceMs = nowMs;
-    return;
-  }
-
-  if (nowMs - allI2cUnavailableSinceMs < I2C_ALL_UNAVAILABLE_RECOVERY_MS ||
-      nowMs - lastI2cBusRecoveryMs < I2C_STARTUP_RETRY_MS) {
-    return;
-  }
-
-  lastI2cBusRecoveryMs = nowMs;
-  lastI2cInitAttemptMs = nowMs;
-  restartI2cSubsystem("I2C_BUS_RECOVERING");
-}
-
-void updateUptimePublish() {
-  unsigned long nowMs = millis();
-  if (pendingUptimeRepublish || nowMs - lastUptimePublishMs >= AUTOTERRA_UPTIME_PUBLISH_INTERVAL_MS) {
-    bool force = pendingUptimeRepublish;
-    pendingUptimeRepublish = false;
-    lastUptimePublishMs = nowMs;
-    publishUptime(force);
-  }
-}
-
-void updateSensorPublish() {
-  unsigned long nowMs = millis();
-  if (pendingSensorRepublish || nowMs - lastSensorPublishMs >= SENSOR_PUBLISH_INTERVAL_MS) {
-    bool force = pendingSensorRepublish;
-    pendingSensorRepublish = false;
-    lastSensorPublishMs = nowMs;
-    publishSensorValues(force);
-  }
-}
-
-void printPeriodicSerialStatus() {
-  unsigned long nowMs = millis();
-  if (nowMs - lastSerialStatusMs < 30000UL) {
-    return;
-  }
-
-  lastSerialStatusMs = nowMs;
-  if (Serial) {
-    Serial.print(F("STATUS,uptime_s="));
-    Serial.print(nowMs / 1000UL);
-    Serial.print(F(",wifi_status="));
-    Serial.print(WiFi.status());
-    Serial.print(F(",mqtt_connected="));
-    Serial.print(mqtt.isConnected() ? F("1") : F("0"));
-    Serial.print(F(",ota_started="));
-    Serial.print(otaStarted ? F("1") : F("0"));
-    Serial.print(F(",liquid_available="));
-    Serial.print(liquidInterruptAvailable ? F("1") : F("0"));
-    Serial.print(F(",tcs_available="));
-    Serial.print(tcsAvailable ? F("1") : F("0"));
-    Serial.print(F(",rtc_available="));
-    Serial.print(rtcAvailable ? F("1") : F("0"));
-    Serial.print(F(",ntp_state="));
-    Serial.print(static_cast<int>(ntpSyncState));
-    Serial.print(F(",rtc_status="));
-    Serial.print(rtcStatus);
-    Serial.print(F(",rtc_d2="));
-    Serial.print(digitalRead(PIN_RTC_INT) == HIGH ? F("HIGH") : F("LOW"));
-    Serial.print(F(",lamp_expected_state="));
-    Serial.print(lampExpectedState);
-    Serial.print(F(",lamp_actual_state="));
-    Serial.print(lampActualState);
-    Serial.print(F(",sht45_available="));
-    Serial.print(sht45Available ? F("1") : F("0"));
-    Serial.print(F(",sht45_status="));
-    Serial.print(sht45Status);
-    Serial.print(F(",ntc_fault="));
-    Serial.print(ntcFault ? F("1") : F("0"));
-    Serial.print(F(",ntc_status="));
-    Serial.print(ntcStatus);
-    Serial.print(F(",fan_mode="));
-    Serial.print(fanModeText());
-    Serial.print(F(",fan_pwm="));
-    Serial.print(effectiveFanPercent);
-    Serial.print(F(",fan_auto_target="));
-    Serial.print(fanAutoTargetPercent);
-    Serial.print(F(",fan_auto_fallback="));
-    Serial.print(fanAutoFallback ? F("1") : F("0"));
-    Serial.print(F(",eeprom_available="));
-    Serial.print(eepromAvailable ? F("1") : F("0"));
-    Serial.print(F(",eeprom_config_valid="));
-    Serial.print(eepromConfigValid ? F("1") : F("0"));
-    Serial.print(F(",eeprom_status="));
-    Serial.print(eepromStatus);
-    Serial.print(F(",eeprom_boot_count="));
-    Serial.print(eepromBootCount);
-    Serial.print(F(",eeprom_write_count="));
-    Serial.print(eepromWriteCount);
-    Serial.print(F(",pump_request="));
-    Serial.print(pumpEnableRequested ? F("1") : F("0"));
-    Serial.print(F(",pump_actual="));
-    Serial.print(pumpActualState ? F("1") : F("0"));
-    Serial.print(F(",pump_cutoff="));
-    Serial.print(pumpCutoffActive ? F("1") : F("0"));
-    Serial.print(F(",water_sensor_unavailable="));
-    Serial.println(waterSensorUnavailableWarning ? F("1") : F("0"));
-  }
-}
-
-void updateI2cInitialization() {
-  if (i2cInitialized) {
-    return;
-  }
-
-  unsigned long nowMs = millis();
-  if (nowMs < I2C_STARTUP_GRACE_MS ||
-      (lastI2cInitAttemptMs != 0 &&
-       nowMs - lastI2cInitAttemptMs < I2C_STARTUP_RETRY_MS)) {
-    return;
-  }
-
-  lastI2cInitAttemptMs = nowMs;
-  if (!restartI2cSubsystem("I2C_INITIALIZING")) {
-    return;
-  }
-
-  if (Serial) {
-    Serial.println(F("I2C subsystem initialized after OTA startup grace."));
-  }
-}
-
 void setup() {
-  fanTachInterruptsAvailable = configureFanHardware();
-  configurePumpRelay();
-
+  setLoopPhase(PHASE_SETUP);
+  configureSafeOutputs();
+  resetCause = decodeResetCause();
+#if defined(ARDUINO_ARCH_SAMD)
+  lastWatchdogPhase = decodeRetainedPhase((PM->RCAUSE.reg & PM_RCAUSE_WDT) != 0);
+#endif
   Serial.begin(115200);
-  unsigned long serialStartMs = millis();
-  while (!Serial && millis() - serialStartMs < AUTOTERRA_SERIAL_WAIT_TIMEOUT_MS) {
-    // Keep standalone boot and OTA reachability independent from Serial.
-  }
-
+  unsigned long serialStarted = millis();
+  while (!Serial &&
+         millis() - serialStarted < AUTOTERRA_SERIAL_WAIT_TIMEOUT_MS) {}
   if (Serial) {
     Serial.println();
-    Serial.println(F("AutoTerra hardware test 12: pump safety"));
-    Serial.println(F("Target board: Arduino Nano 33 IoT"));
-#ifdef AUTOTERRA_USING_EXAMPLE_CREDENTIALS
-    Serial.println(F("WARNING: Using Credentials.example.h fallback. Create local Credentials.h before upload."));
-#endif
+    Serial.println(SKETCH_IDENTITY);
   }
-
-  analogReadResolution(NTC_ADC_RESOLUTION_BITS);
-  pinMode(PIN_NTC, INPUT);
+  bootStartedMs = millis();
+  lastUptimeTickMs = bootStartedMs;
+  analogReadResolution(NTC_ADC_BITS);
+  configureLiquidAndFans();
   configureHomeAssistant();
-  configureIrOutput();
-  liquidInterruptAvailable = configureLiquidSensor();
-
-  if (WiFi.status() == WL_NO_MODULE) {
-    wifiModuleAvailable = false;
-    if (Serial) {
-      Serial.println(F("FATAL: WiFiNINA module was not found. WiFi, MQTT, and OTA are unavailable."));
-    }
-  }
-
+  lastWifiStatus = WiFi.status();
+  wifiModuleAvailable = lastWifiStatus != WL_NO_MODULE;
+  if (wifiModuleAvailable) beginWifiAttempt(millis());
   enableWatchdog();
   feedWatchdog();
-  beginWifiAttempt(millis());
 }
-
 void loop() {
+  unsigned long now = millis();
+  uptimeMilliseconds += static_cast<uint32_t>(now - lastUptimeTickMs);
+  lastUptimeTickMs = now;
   feedWatchdog();
 
+  // A smart-switch button pulse must end on local time even if a network or
+  // peripheral call would block. During the at-most 600 ms HIGH window, service
+  // only the relay state machine and watchdog.
+  if (pulseState == PULSE_PRESSING) {
+    setLoopPhase(PHASE_RELAY);
+    updateRelayRuntime();
+    setLoopPhase(PHASE_IDLE);
+    feedWatchdog();
+    return;
+  }
+
+  setLoopPhase(PHASE_WIFI);
   updateWifi();
-  ensureMqttStarted();
-  updateMqtt();
+  setLoopPhase(PHASE_OTA);
   updateOta();
-  updateLiquidSensor();
-  updatePumpSafety();
-  updateNtcMeasurement();
-  updateFanRpm();
-  updateI2cInitialization();
+  setLoopPhase(PHASE_MQTT);
+  updateMqtt();
+  setLoopPhase(PHASE_I2C);
+  updateI2cStartup();
 
-  if (i2cInitialized) {
-    updateTcsSensor();
-    updateTcsHealth();
-    updateSht45Measurement();
-    updateRtcRecovery();
-    updateEepromRecovery();
-    updateLampVerification();
-    updateRtcAlarms();
-    updateNtpSync();
-    updateI2cRuntimeRecovery();
+  setLoopPhase(PHASE_RELAY);
+  updateRelayRuntime();
+  if (pulseState == PULSE_PRESSING) {
+    setLoopPhase(PHASE_IDLE);
+    feedWatchdog();
+    return;
   }
+  setLoopPhase(PHASE_WATER);
+  updateWater();
+  setLoopPhase(PHASE_FAN);
+  updateFans();
+  setLoopPhase(PHASE_TCS);
+  updateTcs();
+  updateTcsRecovery();
+  setLoopPhase(PHASE_SHT);
+  updateSht();
+  setLoopPhase(PHASE_RTC);
+  updateRtc();
+  setLoopPhase(PHASE_EEPROM);
+  updateEepromRecovery();
+  updateSharedBusRecovery();
+  setLoopPhase(PHASE_NTC);
+  updateNtc();
 
-  updateIrOutput();
-  publishRtcStatus();
-  publishLampExpectedState();
-  publishLampActualState();
-  updateUptimePublish();
-  updateSensorPublish();
-  updateSht45Publish();
-  updateNtcPublish();
-  updateEepromPublish();
-  updatePumpPublish();
-  if (pendingFanPublish) {
-    publishFanValues(true);
-  }
-  printPeriodicSerialStatus();
-
+  setLoopPhase(PHASE_PUBLISH);
+  updatePublishing();
+  updateSerial();
+  setLoopPhase(PHASE_IDLE);
   feedWatchdog();
 }

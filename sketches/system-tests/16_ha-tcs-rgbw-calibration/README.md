@@ -1,8 +1,8 @@
 # Test 16: TCS34725 RGBW calibration data collection
 
-Test 16 revision 16r10 is a cumulative build based on the accepted Test 15
+Test 16 revision 16r11 is a cumulative build based on the accepted Test 15
 sketch. It retains the complete water, TCS34725, SHT45, NTC, RTC/NTP, EEPROM,
-fan, pump-safety, IR, fade, light-mode, schedule, WiFi/MQTT, watchdog, and
+fan, D11-safe compatibility, IR, fade, light-mode, schedule, WiFi/MQTT, watchdog, and
 ArduinoOTA runtime. While calibration owns the lamp, competing light schedules,
 fades, and manual IR transport are paused.
 
@@ -21,7 +21,7 @@ The test does not implement an RGBW estimator.
 | Fan PWM driver | D6 | effective 0% at boot through the inverting driver |
 | DS3231 32 kHz | D8 | `INPUT_PULLUP`, no ISR |
 | Fan tachometers | D9 / D10 | retained separate interrupts |
-| Pump relay | D11 | OFF at boot; retained local pump safety afterwards |
+| Smart-switch button relay | D11 | Permanently LOW; pump actuation disabled in this calibration test |
 | NTC | A0 | retained water-temperature measurement |
 | Water level | A1 | retained frequency measurement and cutoff |
 | TCS34725 INT | A7 | `INPUT_PULLUP`, falling-edge ISR |
@@ -48,9 +48,9 @@ The calibration publishes as its own HA device:
 
 - unique ID: `autoterra_tcs_rgbw_calibration`
 - name: `AutoTerra TCS RGBW Calibration`
-- identity: `16_ha-tcs-rgbw-calibration.ino - 16r10`
+- identity: `16_ha-tcs-rgbw-calibration.ino - 16r11`
 
-On MQTT connection, revision 16r10 removes the retained discovery and state
+On MQTT connection, revision 16r11 removes the retained discovery and state
 topics for the former packed Sample Record, binary Room Light Request, and
 Calibration RTC Time entities.
 
@@ -445,7 +445,7 @@ restart, then verify Sketch Identity, reset status, MQTT, and OTA reachability.
 
 - [ ] Exactly 36 entities are discovered and the old Sample Record, RTC Time, and binary
       Room Light Request disappear.
-- [ ] Sketch Identity reads `16_ha-tcs-rgbw-calibration.ino - 16r10`.
+- [ ] Sketch Identity reads `16_ha-tcs-rgbw-calibration.ino - 16r11`.
 - [ ] Live RGBC and all four environmental values force-publish every 60 seconds
       with Arm OFF and while Arm is ON but idle.
 - [ ] During arming and active runs, Live RGBC expires after 150 seconds while
@@ -477,5 +477,5 @@ restart, then verify Sketch Identity, reset status, MQTT, and OTA reachability.
 
 The SAMD Wire implementation still has no portable transaction timeout. If a
 peripheral holds a transaction indefinitely, the watchdog remains the final
-recovery and resets the controller. Revision 16r10 reports the retained loop
+recovery and resets the controller. Revision 16r11 reports the retained loop
 phase in its initial Calibration Status so this reset can be localized.

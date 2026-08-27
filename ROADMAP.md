@@ -62,7 +62,7 @@ Open implementation tasks:
   noncritical levels: brief signal-present UNKNOWN retains the previous
   confirmation, persistent unclassified signal stops normal operation after
   about 6 s, and NO_LIQUID plus complete signal loss stop it immediately.
-- Test the pump relay separately in the pump relay hardware test.
+- Complete the changed pump-hardware gate with System Test 12r9: unloaded/loaded cycles and energized load-connect/load-disconnect trials are accepted as the completed interference-source diagnosis. Validate the remaining three-hour sensor run, MQTT recovery, OTA-forced OFF, full 30-second observations, and three-second NTC/RPM blanking. Correlate resets and subsystem counters with the EEPROM event marker at 0x0200.
 - Test the TCS34725 Clear-channel light on/off detection in the actual room.
 - Validate normalized TCS R/G/B shares and approximate CIE 1931 x/y across
   representative daylight, room light, and terrarium lamp states.
@@ -82,9 +82,10 @@ Open implementation tasks:
   only republish HA state and never repeat IR commands.
 - Validate Test 17 power-state discovery through both the TCS direction path and
   the deterministic POWER-SUN fallback, including OFF as the requested target.
-- Run System Test 19 across ROOM_ON and ROOM_OFF conditions. Require 160
-  contiguous commits, zero negative-candidate false MATCH results, and the
-  documented estimate coverage/accuracy gates.
+- Revalidate System Test 19r4 across alternating ROOM_ON/ROOM_OFF order and
+  permuted targets. Require 160 contiguous commits, checkpoint/context
+  rebaselines without duplicate targets, zero negative-candidate false MATCH
+  results, and the documented estimate coverage/accuracy gates.
 - Treat optional HA room/outside/window/roller context as confidence metadata
   only; disconnecting HA must not change local model output or lamp control.
 
@@ -168,10 +169,11 @@ Open implementation tasks:
 - Test 11 `11_ha-eeprom-persistence` is accepted after EEPROM availability,
   config restore, boot count, reload/defaults, MQTT republish, OTA reachability,
   and continued previous functions passed on hardware.
-- Test 12 `12_ha-pump-safety` is accepted after fresh-water boot gating,
-  persisted normal maintenance enable, immediate no-liquid cutoff, the 20 s
-  lockout, non-persistent post-lockout maintenance override, and continued
-  previous functions passed on hardware.
+- Historical Test 12r2 is accepted only for the former relay/pump setup and
+  production pump-safety state-machine findings. The relay module, RC snubber,
+  outlet, and load setup have changed. Test 12r9 carries forward the accepted
+  unloaded, loaded, and energized plug-change interference diagnosis; its
+  three-hour stability, MQTT, OTA, timing, and measurement-blanking checks remain open.
 - Test 13 is accepted after all 32 NEC commands, 16-entry FIFO
   ordering and overflow, 200 ms spacing, RGBW step boundaries, P1-P4 and factory
   presets, dynamic-program pause/resume, TCS power-toggle direction detection,
@@ -249,6 +251,7 @@ Open implementation tasks:
 - Production RTC scheduling still needs integrated validation even though the standalone RTClib Alarm1 / D2 behavior passed.
 - ArduinoHA entity behavior may differ between simple proof-of-concept tests and the fully integrated device.
 - Pump safety depends on correct external relay wiring, enclosure, isolation, and mains handling, which firmware cannot guarantee.
+- Pump relay switching can reset or disturb the controller through contact arcing, conducted/radiated EMI, supply disturbance, or an unsuitable relay/snubber installation. Test 12r9 must separate relay-edge effects from physical load-connect and load-disconnect effects before production hardware is accepted.
 
 ## Deferred decisions
 
@@ -278,3 +281,17 @@ Open implementation tasks:
 - Persisting one-off manual light commands.
 - Persisting pump maintenance/sensor-failure override.
 - EEPROM CRC validation.
+
+## Pump smart-switch validation gate
+
+- Validate the remaining System Test 12r9 gate with 200 ms OFF and 600 ms ON scope measurements, feedback reassertion after five seconds, at least 20 seconds settling between opposite states, full 30-second subsystem observations, three-second NTC/RPM blanking, 60-second automatic OFF, three-hour stability, MQTT recovery, and OTA OFF. The unloaded/loaded pairs and energized load-context changes are already accepted as the completed interference-source diagnosis.
+- Validate System Test 21r1 for NO_LIQUID, complete signal loss, six-second
+  unclassified grace, 20-second lockout, no automatic restart, v3 persistence,
+  volatile maintenance override, missing-feedback warning, and a maximum of 20
+  corrective OFF pulses.
+- Reassess false fan tach pulses after final physical separation of relay,
+  smart switch, pump/snubber mains wiring, and low-voltage electronics.
+- Decide how final hardware handles the smart switch retaining ON while the
+  Arduino is unpowered.
+- Keep Tests 13r5, 14r3, 15r2, 16r11, and 19r5 D11-passive. Future cumulative
+  tests either integrate the accepted Test-21 actuator or stay passive.

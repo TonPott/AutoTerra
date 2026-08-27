@@ -64,7 +64,7 @@ A7   TCS34725 INT                   INPUT_PULLUP, open-drain, interrupt-capable
 D8   DS3231 32kHz output            INPUT_PULLUP, optional / prepared
 D9   fan 1 tach                     INPUT, external 10 kΩ pull-up to 3.3 V
 D10  fan 2 tach                     INPUT, external 10 kΩ pull-up to 3.3 V
-D11  pump relay control             OUTPUT, safe default pump off
+D11  smart-switch button relay       OUTPUT, idle LOW; 200 ms OFF / 600 ms ON
 A0   NTC water temperature          analog input
 A1   water level frequency input    INPUT_PULLUP, interrupt-capable
 A4   I2C SDA                        DS3231 / AT24C32 / SHT45 / TCS34725
@@ -125,7 +125,7 @@ The bus must remain 3.3 V safe for the Nano 33 IoT.
 | B3950 10K NTC | 3.3 V divider supply | A0 | 3.3 V -> 8.2 kΩ reference resistor -> A0 -> B3950 NTC -> GND. |
 | CQRobot multi-point liquid level sensor | Sensor supply per module requirements, output must be 3.3 V safe | A1 | Frequency-output sensor, not I2C. A1 uses INPUT_PULLUP and supports the required interrupt. |
 | Two Noctua NF-A4x20 5V PWM fans | +5 V fan supply | D6 PWM driver, D9 fan 1 tach, D10 fan 2 tach | Shared 2N3904 PWM driver, separate tach inputs. |
-| Pump relay module | Relay module supply per module requirements | D11 | D11 commands relay input. Safe default is pump off. |
+| Smart-switch button relay | Relay module supply per module requirements | D11 | Potential-free contact operates only the isolated smart-switch button input. Idle LOW; 200 ms OFF, 600 ms ON. |
 | IR LED driver | Nano 3V3 rail | D3 through separate 2N3904 driver | 940 nm LED, 120 ohm series resistor, 2.2 kohm base resistor, optional 10 kohm base pulldown. |
 
 ## Fan wiring
@@ -160,19 +160,34 @@ Tach wiring:
 - The sensor is a frequency-output sensor, not I2C.
 - The sensor output connected to A1 must be 3.3 V compatible.
 
-## Pump relay wiring
+## Pump smart-switch wiring
 
-- Relay control input connects to D11.
-- D11 is configured as OUTPUT.
-- The safe default is pump off.
-- Pump cutoff is local and latched.
-- The pump sits in a filtered compartment; suction can lower the local level while running, and the local level may rise again after cutoff as water equalizes.
-- Firmware only commands the relay module.
-- Mains wiring, isolation, enclosure, strain relief, and safety are hardware responsibilities.
-- Do not assume a GPIO can drive a relay coil directly; the relay module must provide suitable driver circuitry.
-- The pump is a motor/inductive mains load; the relay or relay module must have a suitable rating for the actual 230 VAC pump load, not only for resistive loads.
-- Relay contact protection and EMI suppression, such as a mains-rated RC snubber or equivalent hardware selected for the pump and relay, may be required to prevent Arduino resets during switching.
-
+- D11 drives the logic input of a 3.3 V-compatible relay module.
+- The potential-free relay contact connects only to the isolated local
+  pushbutton input of the pump smart switch.
+- D11 remains LOW at idle. HIGH for 200 ms requests OFF; HIGH for 600 ms
+  requests ON.
+- The smart switch carries the 230 V pump load. The relay no longer switches
+  pump mains directly.
+- The 0.1 uF + 100 ohm mains-rated RC snubber remains parallel to the pump or
+  switched pump outlet.
+- Relay, smart switch, snubber, enclosure, isolation, clearances, and strain
+  relief remain hardware safety responsibilities.
+- Keep the low-voltage controller physically separated from the mains switching
+  assembly. A conductive shield is useful only when safely bonded and when all
+  required mains clearances are preserved.
+- System Test 12r8 measures pulse recognition, feedback latency, load context,
+  EMI effects, and subsystem counters. Its Pump Connected marker is context
+  only.
+- System Test 21r1 validates local PumpSafety using actual-state feedback.
+- A smart switch can retain ON while the Arduino is unpowered. Firmware safety
+  is therefore local only while the controller has power; the final hardware
+  design must explicitly accept or mitigate this limitation.
+- In the hardware test, boot and OTA send an early OFF pulse. Production startup
+  instead waits for actual-state feedback and reconciles it with the persisted
+  desired state after a fresh water safety check.
+- The diagnostic event marker remains at AT24C32 address 0x0200; config and
+  runtime remain at 0x0000 and 0x0100.
 ## Light sensor wiring
 
 The AngelTCS34725US / TCS34725FN module uses I2C plus LED and INT pins:

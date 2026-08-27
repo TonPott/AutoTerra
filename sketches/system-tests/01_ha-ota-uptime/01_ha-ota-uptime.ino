@@ -243,6 +243,8 @@ void printPeriodicSerialStatus() {
 }
 
 void setup() {
+  pinMode(5, OUTPUT);
+  digitalWrite(5, LOW);
   Serial.begin(115200);
   unsigned long serialStartMs = millis();
   while (!Serial && millis() - serialStartMs < AUTOTERRA_SERIAL_WAIT_TIMEOUT_MS) {

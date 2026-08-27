@@ -1,47 +1,37 @@
-# Pump relay
+# Pump smart-switch button relay
 
 ## Purpose
 
-- Verify pump relay module logic input on D11.
-- Verify safe default state.
-- Test relay switching without mains load first.
+- Verify the 3.3 V relay module input on D11.
+- Verify D11 LOW as the idle and reset-safe state.
+- Verify that the potential-free relay contact operates only the local
+  pushbutton input of the pump smart switch.
+- Measure 200 ms OFF and 600 ms ON pulses.
 
-## Hardware under test
-
-- 3.3 V logic relay module
-- Arduino Nano 33 IoT
-
-## Related documentation
-
-- [`../../../HARDWARE.md`](../../../HARDWARE.md)
-- [`../../../SPEC.md`](../../../SPEC.md)
-- [`../../../ROADMAP.md`](../../../ROADMAP.md)
-- [`../../../libraries.txt`](../../../libraries.txt)
+The relay no longer switches the pump mains load directly. The smart switch
+carries the pump and its mains-rated RC snubber.
 
 ## Wiring summary
 
-- Relay input -> D11
-- D11 = `OUTPUT`
-- Safe default = pump off
-
-## Planned sketch behavior
-
-- Initialize D11 to safe pump-off state.
-- Allow controlled toggling.
-- Print relay command state.
-- Optionally test active-high or active-low behavior if not already known.
+- Relay module logic input -> D11.
+- Relay contact -> isolated smart-switch button input.
+- D11 LOW -> contact open.
+- D11 HIGH for 200 ms -> deterministic OFF request.
+- D11 HIGH for 600 ms -> deterministic ON request.
+- Shared low-voltage ground only where required by the relay input stage.
 
 ## Expected result
 
-- Relay input responds predictably.
-- Safe default state is confirmed.
-- Active logic level is documented.
+- D11 stays LOW at boot and between pulses.
+- Both pulse lengths are recognized reliably with margin around the smart
+  switch's 500 ms threshold.
+- Relay contact activity cannot inject mains current into Nano wiring.
 
-## Safety notes
+## Safety
 
-- Do not test with 230 V mains load until relay wiring, enclosure, isolation, strain relief, and safety precautions are complete.
-- Firmware can only command the relay; it cannot make mains wiring safe.
+The smart switch, pump cable, snubber, enclosure, isolation, strain relief, and
+all 230 V wiring remain mains-safety work. Firmware cannot make them safe.
+Validate the snubber rating for continuous 230 V AC use.
 
-## Result notes
-
-TODO: Add measured results after hardware test.
+System Test 12r4 performs the full pulse, latency, feedback, load, EMI, and
+subsystem diagnostic. System Test 21 validates local PumpSafety.

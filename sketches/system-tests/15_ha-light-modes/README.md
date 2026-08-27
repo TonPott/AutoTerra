@@ -1,7 +1,9 @@
 # HA light modes and schedule test
+Compatibility revision 15r2 keeps D11 permanently LOW. Historical pump
+entities and actuation are disabled; PumpSafety moves to System Test 21.
 
 Test 15 keeps the validated Test 14 RGBW model, local fade engine, IR queue,
-sensors, fans, EEPROM, pump safety, MQTT, and OTA behavior. It adds the three
+sensors, fans, EEPROM, D11-safe compatibility, MQTT, and OTA behavior. It adds the three
 light modes, a configurable two-event stand-alone schedule, a test-only Home
 Assistant schedule trigger, and observable manual override behavior.
 

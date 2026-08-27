@@ -2,7 +2,7 @@
 
 constexpr unsigned long MODEL_CONTEXT_STALE_MS = 10UL * 60UL * 1000UL;
 constexpr unsigned long MODEL_DIAGNOSTIC_PUBLISH_MS = 10000UL;
-constexpr uint32_t MODEL_SEARCH_SLICE_US = 2000UL;
+constexpr uint32_t MODEL_SEARCH_SLICE_US = 50000UL;
 constexpr uint16_t MODEL_CANDIDATE_COUNT = 14641;
 
 HASwitch modelRoomLightContextSwitch("model_context_room_light");
@@ -58,6 +58,7 @@ struct ModelResult {
   bool negativeFalseMatch;
 };
 bool modelContextFresh(const ModelContextValue& context);
+void calibrationOnDiscreteContextChanged();
 
 
 ModelContextValue modelRoomLightContext = {};
@@ -71,8 +72,8 @@ const char* modelBaselinePhase = "IDLE";
 ModelResult modelResult = {};
 bool modelSearchActive = false;
 uint16_t modelNextCandidate = 0;
-float modelBestResidual = 1.0e30f;
-float modelSecondResidual = 1.0e30f;
+float modelBestSquaredResidual = 1.0e30f;
+float modelSecondSquaredResidual = 1.0e30f;
 RgbwState modelBestCandidate = {};
 float modelObservedDelta[4] = {};
 uint32_t modelEvaluatedCount = 0;
@@ -170,7 +171,7 @@ float modelExpectedNorm(const RgbwState& state) {
   return sqrtf(sum / 4.0f);
 }
 
-float modelResidualFor(const RgbwState& state) {
+float modelSquaredResidualFor(const RgbwState& state) {
   float predicted[4] = {};
   modelPredict(state, predicted);
   float sum = 0.0f;
@@ -179,7 +180,11 @@ float modelResidualFor(const RgbwState& state) {
       TcsRgbwModelData::RESIDUAL_SCALE[channel];
     sum += normalized * normalized;
   }
-  return sqrtf(sum / 4.0f);
+  return sum / 4.0f;
+}
+
+float modelResidualFor(const RgbwState& state) {
+  return sqrtf(modelSquaredResidualFor(state));
 }
 
 RgbwState modelCandidateFromIndex(uint16_t index) {
@@ -267,6 +272,11 @@ void modelBeginEvaluation(const CalTarget& target,
     modelResult.valid = true;
     return;
   }
+  if (strcmp(modelBaselineStatus(), "OUTSIDE_TRAINING_RANGE") == 0) {
+    modelResult.verification = "INCONCLUSIVE_BASELINE_RANGE";
+    modelResult.valid = true;
+    return;
+  }
   if (!tcsAvailable) {
     modelResult.verification = "TCS_UNAVAILABLE";
     modelResult.valid = true;
@@ -297,8 +307,8 @@ void modelBeginEvaluation(const CalTarget& target,
     negativeResidual <= TcsRgbwModelData::MATCH_THRESHOLD;
 
   modelNextCandidate = 0;
-  modelBestResidual = 1.0e30f;
-  modelSecondResidual = 1.0e30f;
+  modelBestSquaredResidual = 1.0e30f;
+  modelSecondSquaredResidual = 1.0e30f;
   modelBestCandidate = {};
   modelSearchActive = true;
 }
@@ -313,13 +323,13 @@ bool modelUpdateEvaluation() {
          static_cast<uint32_t>(micros() - sliceStartedUs) <
            MODEL_SEARCH_SLICE_US) {
     RgbwState candidate = modelCandidateFromIndex(modelNextCandidate++);
-    float residual = modelResidualFor(candidate);
-    if (residual < modelBestResidual) {
-      modelSecondResidual = modelBestResidual;
-      modelBestResidual = residual;
+    float squaredResidual = modelSquaredResidualFor(candidate);
+    if (squaredResidual < modelBestSquaredResidual) {
+      modelSecondSquaredResidual = modelBestSquaredResidual;
+      modelBestSquaredResidual = squaredResidual;
       modelBestCandidate = candidate;
-    } else if (residual < modelSecondResidual) {
-      modelSecondResidual = residual;
+    } else if (squaredResidual < modelSecondSquaredResidual) {
+      modelSecondSquaredResidual = squaredResidual;
     }
   }
   if (modelNextCandidate < MODEL_CANDIDATE_COUNT) {
@@ -330,7 +340,9 @@ bool modelUpdateEvaluation() {
   modelResult.valid = true;
   modelResult.estimateValid = true;
   modelResult.estimate = modelBestCandidate;
-  modelResult.candidateMargin = fmaxf(0.0f, modelSecondResidual - modelBestResidual);
+  float bestResidual = sqrtf(modelBestSquaredResidual);
+  float secondResidual = sqrtf(modelSecondSquaredResidual);
+  modelResult.candidateMargin = fmaxf(0.0f, secondResidual - bestResidual);
   float observedNorm = 0.0f;
   for (uint8_t channel = 0; channel < 4; channel++) {
     float normalized = modelObservedDelta[channel] /
@@ -342,12 +354,10 @@ bool modelUpdateEvaluation() {
     ? "ON" : "UNKNOWN";
 
   float separation = modelResult.candidateMargin /
-    fmaxf(0.1f, modelBestResidual + modelResult.candidateMargin);
+    fmaxf(0.1f, bestResidual + modelResult.candidateMargin);
   float fit = 1.0f - fminf(1.0f,
-    modelBestResidual / (TcsRgbwModelData::MISMATCH_THRESHOLD * 1.5f));
-  float baselineFactor = strcmp(modelBaselineStatus(), "FRESH") == 0
-    ? 1.0f : 0.70f;
-  modelResult.confidence = 100.0f * separation * fit * baselineFactor *
+    bestResidual / (TcsRgbwModelData::MISMATCH_THRESHOLD * 1.5f));
+  modelResult.confidence = 100.0f * separation * fit *
     modelContextConfidenceFactor();
   return true;
 }
@@ -464,9 +474,12 @@ bool modelPublishSampleFields() {
 }
 
 void onModelRoomLightContextCommand(bool state, HASwitch* sender) {
+  bool changed = modelRoomLightContext.known &&
+    modelRoomLightContext.binaryValue != state;
   modelRoomLightContext = {true, state, state ? 1.0f : 0.0f, millis()};
   sender->setState(state);
   modelDiagnosticPublishPending = true;
+  if (changed) calibrationOnDiscreteContextChanged();
 }
 
 void onModelOutsideLuxContextCommand(HANumeric number, HANumber* sender) {
@@ -477,15 +490,21 @@ void onModelOutsideLuxContextCommand(HANumeric number, HANumber* sender) {
 }
 
 void onModelWindowContextCommand(bool state, HASwitch* sender) {
+  bool changed = modelWindowOpenContext.known &&
+    modelWindowOpenContext.binaryValue != state;
   modelWindowOpenContext = {true, state, state ? 1.0f : 0.0f, millis()};
   sender->setState(state);
   modelDiagnosticPublishPending = true;
+  if (changed) calibrationOnDiscreteContextChanged();
 }
 
 void onModelRollerContextCommand(bool state, HASwitch* sender) {
+  bool changed = modelRollerClosedContext.known &&
+    modelRollerClosedContext.binaryValue != state;
   modelRollerClosedContext = {true, state, state ? 1.0f : 0.0f, millis()};
   sender->setState(state);
   modelDiagnosticPublishPending = true;
+  if (changed) calibrationOnDiscreteContextChanged();
 }
 
 void modelConfigureHomeAssistant() {

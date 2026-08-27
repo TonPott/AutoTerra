@@ -424,35 +424,33 @@ Important:
 - RPM calculation should assume two pulses per revolution unless hardware testing proves otherwise.
 - one RPM table will be provided later for both fans.
 
-## 20. `PumpSafety.*`
+## 20. PumpSafety
 
 Responsibilities:
 
-- control pump relay output,
-- enforce critical water level cutoff,
-- latch pump cutoff,
-- handle sensor failure pump-off rule,
-- retain an existing noncritical confirmation briefly across signal-present
-  unclassified transition windows,
-- clear cutoff only after a valid noncritical measurement,
-- allow manual HA release,
-- restore persistent maintenance config (MC) requests only after a fresh valid noncritical water level check,
-- enforce a 20 s cutoff lockout before manual re-enable is accepted,
-- ensure maintenance/sensor-failure override is not persistent,
-- expose pump actual/commanded/cutoff states.
+- own the D11 nonblocking pulse engine: OFF 200 ms, ON 600 ms, idle LOW,
+- track desired, reported actual, feedback availability, and active-button
+  states separately,
+- consume water-level safety state and enforce immediate/qualified cutoff,
+- enforce 20-second lockout and no automatic restart,
+- restore persistent normal ON only after a fresh safe measurement,
+- keep sensor-failure maintenance override volatile,
+- request fresh HA feedback without depending on retained state,
+- correct reported ON only during enforced safety and cap corrections at 20,
+- warn without blind retry when feedback is missing,
+- force OFF before OTA while preserving MQTT/OTA servicing outside the short
+  protocol pulse.
 
-Rules:
-
-- without-liquid level triggers immediate cutoff,
-- pump does not auto-restart after cutoff,
-- maintenance config (MC) request is persistent,
-- maintenance/sensor-failure override is not persistent,
-- after restart, the override must be confirmed again if still needed.
+PumpSafety depends on a small smart-switch feedback adapter, but all water
+cutoff decisions remain local. At safe water, external switch changes only
+update actual state.
 
 Persistent value:
 
-- maintenance config (MC) request.
+- normal pump maintenance desired state.
 
+Nonpersistent values include actual feedback, availability, lockout timing,
+correction episode, and sensor-failure override.
 ## 21. `WiFiManager.*`
 
 Responsibilities:

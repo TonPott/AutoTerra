@@ -1,4 +1,6 @@
 # HA manual IR command queue
+Compatibility revision 13r5 keeps D11 permanently LOW. The four historical
+pump entities are no longer registered; PumpSafety moves to System Test 21.
 
 Test 13 keeps the validated Test 12 sensor, RTC, fan, EEPROM, pump, MQTT, and
 OTA behavior. It replaces the single-slot IR action with the production-shaped

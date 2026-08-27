@@ -560,46 +560,53 @@ Leak warning:
 
 ## 9. Pump safety
 
-The relay module is considered Arduino-ready and uses 3.3 V logic.
+The Arduino controls the isolated button input of a pump smart switch through a
+relay on D11. It never holds a pump relay energized:
 
-The pump is controlled locally for safety.
+- D11 idle LOW,
+- 200 ms HIGH requests deterministic OFF,
+- 600 ms HIGH requests deterministic ON.
 
-Rules:
+Home Assistant mirrors the real smart-switch output state to the controller.
+Each command increments a feedback request sequence so HA can reassert an
+unchanged real state after five seconds. Missing feedback is a warning and must
+not cause blind pulse repetition.
 
-- critical water level immediately shuts off pump,
-- complete water-level signal loss immediately stops normal pump operation,
-- an unclassified nonzero frequency retains an already confirmed noncritical
-  state for at most three measurement windows; persistent invalid frequency then
-  stops normal pump operation as a sensor fault,
-- pump cutoff remains active for at least 20 s after a critical water level,
+Local safety rules:
+
+- NO_LIQUID immediately requests OFF,
+- complete water-level signal loss immediately requests OFF,
+- signal-present unclassified frequency retains confirmation for at most three
+  two-second windows; persistent invalid input then requests OFF,
+- cutoff remains active for at least 20 seconds,
 - no automatic restart after cutoff,
-- the maintenance config (MC) request is persistent only for the normal safe ON state,
-- after restart, a persisted pump maintenance config request may turn the pump on only after a fresh valid noncritical water level check,
-- during the 20 s cutoff lockout, Home Assistant pump maintenance enable commands are rejected,
-- after the lockout, cutoff clears only after a valid noncritical measurement
-  and may remain ON while `NO_LIQUID`, `UNKNOWN`, or signal loss is measured,
-- after the lockout, Home Assistant may consciously re-enable or disable the pump for maintenance/diagnostics regardless of the measured water level,
-- this maintenance/sensor-failure override is **not persistent**,
-- after every Arduino restart, the user must confirm the override again if it is still needed.
+- normal persistent ON is restored after restart only after a fresh recognized
+  noncritical level,
+- a recovered level clears cutoff only after lockout and leaves the pump OFF,
+- a conscious post-lockout maintenance override may run despite bad/missing
+  level and is never persistent,
+- during enforced safety, fresh ON feedback triggers another OFF pulse,
+- safety corrections are bounded to 20 retries per safety episode,
+- missing feedback warns and does not trigger blind retries.
 
-The pump sits in its own filtered area. Pump suction can lower the local water
-level near the sensor while the surrounding terrarium water is still higher. If a
-cutoff stops the pump, the local level can rise again as the areas equalize. This
-shall not auto-restart the pump automatically. After the 20 s lockout, any manual
-restart is an explicit maintenance/diagnostic action.
+At a valid safe level, external smart-switch changes update the internal actual
+state without corrective action. Correction is reserved for enforced local
+safety. The maintenance control must be conspicuous and placed in a separate HA
+maintenance view with the water-sensor warning nearby.
 
-Home Assistant shall show the pump switch as a conspicuous maintenance/diagnostic
-control in a separate maintenance tab and shall show a visible warning next to the
-pump switch when the water level sensor is unavailable.
+The pump sits in a filtered compartment whose level can rise after suction
+stops. This apparent recovery must never auto-restart the pump.
 
-Mains voltage safety must be documented separately. The firmware can command the relay, but safe wiring, isolation, enclosure, and strain relief are hardware requirements.
+The smart switch can retain ON while the Arduino is unpowered. Local firmware
+cannot guarantee shutdown during controller power loss. This limitation must be
+accepted or mitigated by the final power/hardware architecture.
 
-The pump is a motor/inductive mains load. Relay selection must include a suitable
-rating for the actual 230 VAC pump load, not only a resistive-load rating. Contact
-protection and EMI suppression, for example a mains-rated RC snubber or equivalent
-suppression selected by the hardware builder, may be required so relay switching
-does not reset or disturb the Arduino.
+Test firmware may send an early boot OFF pulse. Production startup shall instead
+wait for actual-state feedback and reconcile it with EEPROM desired state and a
+fresh local water check. OTA may send OFF before flashing.
 
+Mains safety, smart-switch rating, the pump-side mains-rated RC snubber,
+enclosure, isolation, clearances, and strain relief are hardware requirements.
 ## 10. RTC and EEPROM
 
 ### 10.1 DS3231
@@ -820,7 +827,7 @@ A7   TCS34725 INT                   INPUT_PULLUP, open-drain, interrupt-capable
 D8   DS3231 32kHz output            INPUT_PULLUP, optional / prepared
 D9   fan 1 tach                     INPUT, external 10 kΩ pull-up to 3.3 V
 D10  fan 2 tach                     INPUT, external 10 kΩ pull-up to 3.3 V
-D11  pump relay control             OUTPUT, safe default pump off
+D11  smart-switch button relay       OUTPUT, idle LOW; 200 ms OFF / 600 ms ON
 A0   NTC water temperature          analog input
 A1   water level frequency input    INPUT_PULLUP, interrupt-capable
 A4   I2C SDA                        DS3231 / AT24C32 / SHT45 / TCS34725

@@ -12,6 +12,8 @@ constexpr uint8_t CAL_AVERAGE_CYCLES = 5;
 constexpr uint16_t CAL_SHORT_SATURATION = 10240;
 constexpr uint16_t CAL_LONG_SATURATION = 62258;
 constexpr uint16_t CAL_PROFILE_SAMPLE_COUNT = 80;
+constexpr uint8_t CAL_BASELINE_CHECKPOINT_TARGETS = 8;
+constexpr uint8_t CAL_TARGET_PERMUTATION_STRIDE = 37;
 
 struct CalTarget {
   RgbwState rgbw;
@@ -77,6 +79,14 @@ enum CalPowerDelta {
   CAL_POWER_DELTA_TIMEOUT
 };
 
+enum CalBaselineReason {
+  CAL_BASELINE_INITIAL,
+  CAL_BASELINE_CHECKPOINT,
+  CAL_BASELINE_CONTEXT_CHANGE
+};
+
+void calBeginBaselineCapture(CalBaselineReason reason);
+
 CalTarget calRelativeTarget(const RgbwState& rgbw, const char* code);
 CalTarget calPresetTarget(
   const RgbwState& rgbw, const char* code, uint8_t commandIndex
@@ -115,6 +125,7 @@ uint32_t calLastScheduledKey = 0;
 uint32_t calMeasurementSequence = 0;
 uint16_t calProfileIndex = 0;
 uint8_t calRoomPhase = 0;
+uint8_t calTargetOffset = 0;
 uint8_t calPresetSendCount = 0;
 uint8_t calArmWhiteSendCount = 0;
 RgbwState calCurrentRgbw = {0, 0, 0, 10};
@@ -122,6 +133,9 @@ CalTarget calCurrentTarget = {};
 CalTarget calPendingTarget = {};
 bool calTargetAnchorComplete = false;
 bool calCapturingBaseline = false;
+bool calContextBaselinePending = false;
+bool calRoomOnFirst = true;
+
 CalExposure calExposure = {};
 CalRawReading calShortReading = {};
 CalRawReading calLongReading = {};
@@ -142,6 +156,24 @@ void calibrationRtcStatusChanged() {
   calPendingPublish = true;
 }
 
+bool calRoomOnForPhase(uint8_t phaseIndex) {
+  return phaseIndex == 0 ? calRoomOnFirst : !calRoomOnFirst;
+}
+
+const char* calChallengeStatus() {
+  return calRoomOnForPhase(calRoomPhase)
+    ? "CHALLENGE_ROOM_ON"
+    : "CHALLENGE_ROOM_OFF";
+}
+
+void calibrationOnDiscreteContextChanged() {
+  if (!calActive) {
+    return;
+  }
+  if (calState >= CAL_PREPARE_TARGET && calState <= CAL_EVALUATE_MODEL) {
+    calContextBaselinePending = true;
+  }
+}
 bool calibrationOwnsLight() {
   return calArmed || calActive || calState != CAL_IDLE;
 }
@@ -297,6 +329,7 @@ void calAbort(const char* reason) {
     setLampActualState("UNKNOWN");
   }
   calActive = false;
+  calContextBaselinePending = false;
   modelInvalidateBaseline();
   calArmed = false;
   calRoomRequested = false;
@@ -555,7 +588,11 @@ CalTarget calWhiteResetTarget() {
 }
 
 CalTarget calProfileTarget(uint16_t index) {
-  return challengeProfileTarget(index);
+  uint16_t mappedIndex = (
+    index * CAL_TARGET_PERMUTATION_STRIDE +
+    calTargetOffset + calRoomPhase * 17U
+  ) % CAL_PROFILE_SAMPLE_COUNT;
+  return challengeProfileTarget(mappedIndex);
 }
 
 bool calApplyTarget() {
@@ -939,9 +976,7 @@ bool calPublishSample() {
   modelCommitCounters();
   calResetMeasurementPublishRetry();
   if (recovered) {
-    calSetStatus(calRoomPhase == 0
-      ? "CHALLENGE_ROOM_ON"
-      : "CHALLENGE_ROOM_OFF");
+    calSetStatus(calChallengeStatus());
   }
 
   if (Serial) {
@@ -992,18 +1027,32 @@ void calBeginRoomRequest(bool requested) {
   calSetStatus(requested ? "WAITING_ROOM_ON_ACK" : "WAITING_ROOM_OFF_ACK");
 }
 
-void calBeginPhase() {
-  calSetRoomRequestState("IDLE");
-  calPhaseState = calRoomPhase == 0 ? "ROOM_ON" : "ROOM_OFF";
-  calProfileIndex = 0;
+void calBeginBaselineCapture(CalBaselineReason reason) {
+  calResetMeasurementPublishRetry();
+  modelInvalidateBaseline();
+  calContextBaselinePending = false;
+
   calCapturingBaseline = true;
   calTargetAnchorComplete = true;
   calCurrentTarget = {{0, 0, 0, 0}, "BASELINE", IR_COMMAND_COUNT, true};
   calPresetSendCount = 0;
   calState = CAL_APPLY_TARGET;
-  calSetStatus(calRoomPhase == 0
-    ? "CAPTURING_BASELINE_ROOM_ON"
-    : "CAPTURING_BASELINE_ROOM_OFF");
+  if (reason == CAL_BASELINE_CONTEXT_CHANGE) {
+    calSetStatus("REBASELINE_CONTEXT_CHANGE");
+  } else if (reason == CAL_BASELINE_CHECKPOINT) {
+    calSetStatus("REBASELINE_CHECKPOINT");
+  } else {
+    calSetStatus(calRoomOnForPhase(calRoomPhase)
+      ? "CAPTURING_BASELINE_ROOM_ON"
+      : "CAPTURING_BASELINE_ROOM_OFF");
+  }
+}
+
+void calBeginPhase() {
+  calSetRoomRequestState("IDLE");
+  calPhaseState = calRoomOnForPhase(calRoomPhase) ? "ROOM_ON" : "ROOM_OFF";
+  calProfileIndex = 0;
+  calBeginBaselineCapture(CAL_BASELINE_INITIAL);
 }
 
 void calStartRun() {
@@ -1022,9 +1071,16 @@ void calStartRun() {
   modelInvalidateBaseline();
   calRoomPhase = 0;
   calPhaseState = "IDLE";
+  uint32_t runSlot = calHasRtcTime
+    ? calLatestRtcTime.unixtime() / (6UL * 60UL * 60UL)
+    : millis() / (6UL * 60UL * 60UL * 1000UL);
+  calRoomOnFirst = (runSlot & 1U) == 0;
+  uint32_t orderHash = runSlot * 2654435761UL;
+  calTargetOffset = orderHash % CAL_PROFILE_SAMPLE_COUNT;
+  calContextBaselinePending = false;
   calActive = true;
   calPendingPublish = true;
-  calBeginRoomRequest(true);
+  calBeginRoomRequest(calRoomOnForPhase(calRoomPhase));
 }
 
 void calFinishRun() {
@@ -1034,6 +1090,8 @@ void calFinishRun() {
   calSetRoomRequestState("IDLE");
   calPhaseState = "IDLE";
   calActive = false;
+  calContextBaselinePending = false;
+  modelInvalidateBaseline();
   calState = CAL_IDLE;
   calRestoreTcsDefault();
   calSetStatus("COMPLETE");
@@ -1237,6 +1295,11 @@ bool calWhiteAnchorSettled() {
 }
 void calUpdateStateMachine() {
   unsigned long nowMs = millis();
+  if (calContextBaselinePending && calActive &&
+      calState >= CAL_PREPARE_TARGET && calState <= CAL_EVALUATE_MODEL) {
+    calBeginBaselineCapture(CAL_BASELINE_CONTEXT_CHANGE);
+    return;
+  }
   switch (calState) {
     case CAL_IDLE:
       return;
@@ -1349,10 +1412,10 @@ void calUpdateStateMachine() {
           calSetRoomRequestState("IDLE");
           calStateEnteredMs = nowMs;
           calState = CAL_RELEASE_ROOM_REQUEST;
-          calSetStatus("ROOM_ON_SKIPPED_RELEASING_REQUEST");
+          calSetStatus("PHASE_SKIPPED_RELEASING_REQUEST");
         } else {
           calFinishRun();
-          calSetStatus("COMPLETE_ROOM_OFF_SKIPPED");
+          calSetStatus("COMPLETE_PHASE_SKIPPED");
         }
         return;
       }
@@ -1364,7 +1427,7 @@ void calUpdateStateMachine() {
     case CAL_RELEASE_ROOM_REQUEST:
       if (!calPendingPublish &&
           nowMs - calStateEnteredMs >= IR_COMMAND_MIN_INTERVAL_MS) {
-        calBeginRoomRequest(false);
+        calBeginRoomRequest(calRoomOnForPhase(calRoomPhase));
       }
       return;
     case CAL_PREPARE_TARGET:
@@ -1409,11 +1472,8 @@ void calUpdateStateMachine() {
       } else if (calCapturingBaseline) {
         modelSetBaseline(calLongReading, calPhaseState);
         calCapturingBaseline = false;
-        calProfileIndex = 0;
         calState = CAL_PREPARE_TARGET;
-        calSetStatus(calRoomPhase == 0
-          ? "CHALLENGE_ROOM_ON"
-          : "CHALLENGE_ROOM_OFF");
+        calSetStatus(calChallengeStatus());
       } else {
         modelBeginEvaluation(
           calCurrentTarget, calLongReading, calLongSaturated
@@ -1424,7 +1484,12 @@ void calUpdateStateMachine() {
     case CAL_EVALUATE_MODEL:
       if (modelUpdateEvaluation() && calPublishSample()) {
         calProfileIndex++;
-        calState = CAL_PREPARE_TARGET;
+        if (calProfileIndex < CAL_PROFILE_SAMPLE_COUNT &&
+            calProfileIndex % CAL_BASELINE_CHECKPOINT_TARGETS == 0) {
+          calBeginBaselineCapture(CAL_BASELINE_CHECKPOINT);
+        } else {
+          calState = CAL_PREPARE_TARGET;
+        }
       }
       return;
     case CAL_END_PHASE:
@@ -1439,7 +1504,7 @@ void calUpdateStateMachine() {
       if (calRoomPhase == 0) {
         calRoomPhase = 1;
         calPhaseState = "IDLE";
-        calBeginRoomRequest(false);
+        calBeginRoomRequest(calRoomOnForPhase(calRoomPhase));
       } else {
         calFinishRun();
       }

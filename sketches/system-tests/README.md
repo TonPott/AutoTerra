@@ -34,7 +34,7 @@ real hardware and any findings have been copied into the next sketch.
 9. `09_ha-fan-manual` - HA manual D6 fan output plus separate D9/D10 RPM monitoring and fault reporting.
 10. `10_ha-fan-auto-control` - SHT45-driven AUTO curves, manual mode, minimum PWM, and sensor-failure fallback.
 11. `11_ha-eeprom-persistence` - AT24C32 config/runtime blobs, restart recovery, and HA-controlled persistence tests.
-12. `12_ha-pump-safety` - D11 relay command, local water-level cutoff, 20 s lockout, and non-persistent maintenance override.
+12. 12_ha-pump-safety - revision 12r9 smart-switch button pulses, feedback latency, load context, and full subsystem diagnostics.
 13. `13_ha-light-runtime` - complete manual IR command map, buffered sending, spacing, and diagnostics.
 14. `14_ha-light-fade` - RGBW state model, relative-channel behavior, and local fades.
 15. `15_ha-light-modes` - MANUAL, STANDALONE, HA_SCHEDULE, and manual override behavior.
@@ -43,6 +43,7 @@ real hardware and any findings have been copied into the next sketch.
 18. `18_ha-light-recovery` - persistent User Preset model, fade restart recovery, and time fallback.
 19. `19_ha-tcs-rgbw-model-challenge` - active holdout validation of the local TCS/RGBW forward model.
 20. `20_ha-light-model-observer` - planned shadow-only model observer on the accepted Test-18 runtime.
+21. `21_ha-pump-safety-runtime` - local PumpSafety using 200/600 ms smart-switch pulses and HA actual-state feedback.
 
 Each light stage remains separate. Test 15 was started only after the Test 14
 RGBW model, fade timing, terminal power handling, queue behavior, and retained
@@ -64,12 +65,10 @@ hardware functions had passed on the real lamp.
 - Test 11 `11_ha-eeprom-persistence` is accepted after EEPROM availability,
   config restore, boot count, reload/defaults, MQTT republish, OTA reachability,
   and continued previous functions passed on hardware.
-- Test 12 `12_ha-pump-safety` is accepted after safe boot gating, persisted normal
-  maintenance enable, immediate no-liquid cutoff, the 20 s lockout, intentional
-  non-persistent maintenance override, and continued previous behavior passed
-  on hardware. Revision 12r2 is also accepted after bounded signal-present
-  UNKNOWN transitions between noncritical levels retained pump operation while
-  NO_LIQUID and complete signal loss still stopped it immediately.
+- Historical Test 12r2 was accepted for the former pump-safety hardware and its
+  generalized noncritical UNKNOWN handling. Revision 12r9 completely replaces
+  that cumulative sketch for the changed relay, snubber, outlet, and pump setup;
+  its 57-entity smart-switch pulse/load diagnostic now requires fresh hardware validation.
 - Test 13 is accepted after all 32 NEC commands, channel limits,
   presets, dynamic-program pause/resume, 16-entry FIFO ordering and overflow,
   TCS power-direction verification, MQTT republish without retransmission, OTA
@@ -84,15 +83,22 @@ hardware functions had passed on the real lamp.
   HA_SCHEDULE modes, configurable DS3231 events, static and dynamic targets,
   manual override, reconnect behavior, and retained Test 14 functions passed
   on hardware.
-- Test 16 `16_ha-tcs-rgbw-calibration` revision 16r10 exposes exactly 36 entities:
+- Test 16 `16_ha-tcs-rgbw-calibration` revision 16r11 exposes exactly 36 entities:
   controls, runner state, separate target and dual-exposure RGBC values, Lux,
   Sketch Identity, and a monotonic Measurement Sequence published last.
 - Current gate: validate reduced Test 17 `17_ha-local-schedule-monitor` with
   offline RTC scheduling, exactly 25 entities, immediate v3 persistence, per-device
   I2C diagnostics, power-probe fallback, MQTT recovery, and OTA reachability.
-- Independent model gate: Test 19 revision 19r3 `19_ha-tcs-rgbw-model-challenge` compiles
+- Independent model gate: Test 19 revision 19r5 `19_ha-tcs-rgbw-model-challenge` compiles
   with 59 entities and awaits the 160-point hardware challenge. Test 20 remains
   blocked until Tests 18 and 19 are accepted.
+
+
+- Pump actuator gate: unloaded/loaded cycles and energized load changes are accepted as the completed interference-source diagnosis. Validate Test 12r9 pulse widths, full 30-second observations, three-second NTC/RPM blanking, 60-second auto-OFF, three-hour stability, MQTT, and OTA OFF. Then validate Test 21r1 safety causes, lockout, persistence,
+  maintenance override, feedback loss, and the 20-correction bound.
+- Tests 13r5, 14r3, 15r2, 16r11, and 19r5 intentionally keep D11 LOW. Future
+  cumulative tests must use the accepted Test-21 actuator abstraction or remain
+  pump-passive.
 
 All captured lamp commands use NEC address `0x04` and repeats `0`. The full
 command table is documented in the Test 13 README.
@@ -117,20 +123,21 @@ the default.
 | `09_ha-fan-manual` | 33 | Explicit 33 |
 | `10_ha-fan-auto-control` | 38 | Explicit 38 |
 | `11_ha-eeprom-persistence` | 46 | Explicit 46 |
-| `12_ha-pump-safety` | 50 | Explicit 50 |
-| `13_ha-light-runtime` | 51 | Explicit 51; removes six older test entities and adds seven IR entities |
-| `14_ha-light-fade` | 62 | Explicit 62; adds eleven RGBW/fade test entities |
-| `15_ha-light-modes` | 68 | Explicit 68; removes seven raw fade controls and adds thirteen schedule entities |
+| 12_ha-pump-safety | 57 | Explicit 57; smart-switch pulse, feedback-latency, load, and subsystem diagnostics |
+| 13_ha-light-runtime | 47 | Explicit 47; obsolete pump entities removed and D11 LOW |
+| 14_ha-light-fade | 58 | Explicit 58; compatibility revision keeps D11 LOW |
+| 15_ha-light-modes | 64 | Explicit 64; compatibility revision keeps D11 LOW |
 | `16_ha-tcs-rgbw-calibration` | 36 | Explicit 36; separate calibration fields, eight 60-second monitoring values, and Measurement Sequence commit marker |
 | `17_ha-local-schedule-monitor` | 25 | Explicit 25; separate reduced monitoring and local-schedule device |
 | `18_ha-light-recovery` | TBD | Must be counted when the reserved test is implemented |
 | `19_ha-tcs-rgbw-model-challenge` | 59 | Explicit 59; Test-16 interface plus 23 context/model diagnostics |
 | `20_ha-light-model-observer` | Test 18 + 17 | Planned only after Tests 18 and 19 are accepted |
+| `21_ha-pump-safety-runtime` | 54 | Explicit 54; local PumpSafety and smart-switch feedback |
 
 ## Test 16 calibration
 
 `16_ha-tcs-rgbw-calibration` is cumulative Test 16 and starts from the complete
-accepted Test 15 implementation. Water, SHT45, NTC, fan, pump, EEPROM, RTC,
+accepted Test 15 implementation. Water, SHT45, NTC, fan, D11-safe compatibility, EEPROM, RTC,
 I2C recovery, schedules, WiFi/MQTT, watchdog, and OTA behavior remain active.
 While calibration is armed, only competing Test 15 light schedules, fades, and
 manual IR transport pause so the runner owns the lamp and TCS acquisition.
@@ -138,7 +145,7 @@ manual IR transport pause so the runner owns the lamp and TCS acquisition.
 The test publishes as the separate HA device
 `autoterra_tcs_rgbw_calibration`; it does not reuse the cumulative test
 device's unique ID. The old Test 15 objects remain internal and unregistered.
-Revision 16r10 registers 36 focused entities and publishes each accepted
+Revision 16r11 registers 36 focused entities and publishes each accepted
 measurement as separate HA state updates; `Calibration Measurement Sequence` is
 published last as the join/commit marker. Eight independent monitoring entities
 add live 154 ms RGBC plus air temperature, humidity, water temperature, and water
@@ -154,9 +161,11 @@ User Presets, fade recovery, and time fallback move to cumulative Test 18.
 `19_ha-tcs-rgbw-model-challenge` consumes the generated quadratic forward
 model from `analysis/tcs-rgbw-model` and validates it against 160 holdout points
 per complete run. Expected-state verification is primary; the full 11^4 RGBW
-search is diagnostic and runs in 2 ms loop slices. Optional Home Assistant room,
-outside-light, window, and roller context changes confidence only. Model results
-never issue corrective IR.
+search is diagnostic, compares squared residuals, and runs in 50 ms loop slices.
+The phase order and target order vary deterministically, while physical-OFF
+baselines are refreshed every eight targets and after discrete room/window/roller
+context changes. Context freshness stays nonblocking. Model results never issue
+corrective target commands.
 
 Test 19 retains the 36 focused Test-16 entities and adds exactly 23 model/context
 entities for a total capacity of 59. The current generated model was trained from

@@ -108,15 +108,16 @@ Show:
 
 - water level mm,
 - water temperature,
-- pump switch,
-- pump cutoff active,
+- conspicuous Pump Maintenance Enable switch,
+- actual smart-switch/pump state and feedback availability,
+- pump cutoff active and lockout remaining,
 - water level sensor fault,
 - water level warning,
 - fast drop warning.
 
 Important UI requirement:
 
-If the water level sensor is unavailable, show a visible warning next to the pump switch. The pump may be manually re-enabled, but this is a conscious override and is not persistent across Arduino restarts.
+If the water level sensor is unavailable, show a visible warning next to Pump Maintenance Enable. After the 20-second lockout the pump may be consciously re-enabled, but this override is not persistent. Keep the HA-owned feedback switch out of ordinary control views; it mirrors the real smart-switch state.
 
 ### 2.5 Calibration
 

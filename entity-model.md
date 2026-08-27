@@ -247,23 +247,33 @@ Default humidity curve:
 
 ## 5. Pump entities
 
-Recommended minimal model:
+Recommended production model:
 
 | Entity | Type | Direction | Notes |
 |---|---|---|---|
-| `pump_enable` | Switch | HA ↔ Arduino | conspicuous maintenance/diagnostic control; persistent normal request only when water level is safe |
-| `pump_cutoff_active` | Binary sensor | Arduino → HA | safety cutoff latched |
-| `pump_actual_state` | Binary sensor | Arduino → HA | relay commanded state |
-| `water_sensor_unavailable_warning` | Binary sensor | Arduino → HA | show next to pump switch |
+| pump_enable | Switch | HA to Arduino | conspicuous maintenance request; persistent only for normal safe ON |
+| pump_smart_switch_feedback | Switch | HA to Arduino | mirrored actual smart-switch output; transport feedback, not a safety decision |
+| pump_actual_state | Binary sensor | Arduino to HA | latest reported actual output, not D11 level |
+| pump_feedback_available | Binary sensor | Arduino to HA | actual feedback received in current MQTT session |
+| pump_cutoff_active | Binary sensor | Arduino to HA | local safety cutoff |
+| water_sensor_unavailable_warning | Binary sensor | Arduino to HA | show beside maintenance control |
+| pump_button_active | Binary sensor | Arduino to HA | D11/relay contact currently pressed |
+| pump_control_status | Sensor | Arduino to HA | current safety/feedback state |
+| pump_last_command | Sensor | Arduino to HA | latest 200 ms OFF or 600 ms ON action |
+| pump_feedback_latency_ms | Sensor | Arduino to HA | pulse start to fresh matching feedback |
+| pump_feedback_request_sequence | Sensor | Arduino to HA | HA reassert trigger; monotonic per boot |
+| pump_correction_count | Sensor | Arduino to HA | total enforced-safety corrections this boot |
+| pump_correction_exhausted | Binary sensor | Arduino to HA | 20-retry episode limit reached |
+| pump_lockout_remaining | Sensor | Arduino to HA | remaining seconds of the 20-second lockout |
 
-If the water level sensor is unavailable:
+Pump Smart Switch Feedback is intentionally a normal ArduinoHA switch because
+the library has no input-only feedback entity. HA automation owns it in normal
+operation; manual changes count as diagnostic injection.
 
-- pump is turned off,
-- HA may re-enable through `pump_enable`,
-- this maintenance/sensor-failure override is not persistent,
-- during the 20 s cutoff lockout, ON commands are rejected,
-- after Arduino restart the override must be confirmed again.
-
+At safe water, feedback changes update actual state without correction. During
+enforced local cutoff, fresh ON feedback causes bounded OFF correction. Missing
+feedback warns without blind retries. The sensor-failure maintenance override
+is nonpersistent and ON requests are rejected during lockout.
 ## 6. Persistent configuration entities
 
 Values set from Home Assistant and stored in EEPROM:

@@ -538,3 +538,24 @@ Production mode entry leaves the current lamp state unchanged until the next
 stand-alone alarm. Test 18 remains responsible for persistent User Preset RGBW
 models, fade restart recovery, and time fallback. A schedule action is rejected
 without IR when the state required by that target is unknown.
+
+## 2026-08-27 - Pump uses smart-switch button pulses and actual-state feedback
+
+The D11 relay no longer carries the pump mains load. Its potential-free contact
+operates the local input of a smart switch. D11 is LOW at idle; 200 ms HIGH
+requests OFF and 600 ms HIGH requests ON.
+
+Home Assistant mirrors the smart switch's real output state. Every command
+increments a request sequence so unchanged state is reasserted after five
+seconds. Missing feedback warns without blind repetition. Automatic correction
+is limited to enforced local safety, never ordinary safe-water operation, and
+is bounded to 20 OFF retries per safety episode.
+
+System Test 12r8 validates pulses, latency, load context, and EMI. System Test
+21r1 validates PumpSafety. Tests 13-16 and 19 remain pump-passive until the new
+actuator abstraction is accepted.
+
+The smart switch may retain ON through Arduino power loss. This is an explicit
+architecture limitation requiring final hardware acceptance or mitigation.
+Test firmware sends an early boot OFF pulse; production must first reconcile
+actual feedback, EEPROM desired state, and fresh water safety.

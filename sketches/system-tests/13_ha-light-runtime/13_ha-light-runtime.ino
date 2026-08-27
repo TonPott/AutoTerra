@@ -62,7 +62,7 @@ constexpr uint16_t NTC_ENTITY_EXPIRE_SECONDS = 150;
 constexpr uint8_t NTC_ADC_RESOLUTION_BITS = 10;
 constexpr uint16_t NTC_ADC_MAX_COUNT = 1023;
 constexpr uint16_t NTC_RAIL_FAULT_COUNT = 5;
-constexpr uint8_t HA_ENTITY_COUNT = 51;
+constexpr uint8_t HA_ENTITY_COUNT = 47;
 constexpr unsigned long FAN_RPM_INTERVAL_MS = 2000UL;
 constexpr unsigned long FAN_SPINUP_GRACE_MS = 5000UL;
 constexpr uint16_t FAN_RPM_FAULT_THRESHOLD = 100;
@@ -385,10 +385,10 @@ HASensorNumber eepromWriteCountSensor("eeprom_write_count");
 
 HAButton eepromReloadConfigButton("eeprom_reload_config");
 HAButton eepromDefaultsButton("eeprom_defaults");
-HASwitch pumpEnableSwitch("pump_enable");
-HABinarySensor pumpCutoffActiveSensor("pump_cutoff_active");
-HABinarySensor pumpActualStateSensor("pump_actual_state");
-HABinarySensor waterSensorUnavailableWarningSensor("water_sensor_unavailable_warning");
+HASwitch pumpEnableSwitch(nullptr);
+HABinarySensor pumpCutoffActiveSensor(nullptr);
+HABinarySensor pumpActualStateSensor(nullptr);
+HABinarySensor waterSensorUnavailableWarningSensor(nullptr);
 HASelect manualIrCommandSelect("manual_ir_command");
 HAButton manualIrSendButton("manual_ir_send");
 HAButton irQueueTestButton("ir_queue_test");
@@ -1521,16 +1521,10 @@ bool pumpCutoffLockoutActive(unsigned long nowMs) {
 }
 
 void writePumpRelay(bool on) {
-  digitalWrite(PIN_PUMP_RELAY, on ? PUMP_RELAY_ON_LEVEL : PUMP_RELAY_OFF_LEVEL);
-  if (setBoolIfChanged(pumpActualState, on)) {
-    pendingPumpPublish = true;
-    if (Serial) {
-      Serial.print(F("PUMP,relay="));
-      Serial.println(on ? F("ON") : F("OFF"));
-    }
-  }
+  (void)on;
+  digitalWrite(PIN_PUMP_RELAY, PUMP_RELAY_OFF_LEVEL);
+  pumpActualState = false;
 }
-
 void configurePumpRelay() {
   pinMode(PIN_PUMP_RELAY, OUTPUT);
   digitalWrite(PIN_PUMP_RELAY, PUMP_RELAY_OFF_LEVEL);
@@ -1540,6 +1534,9 @@ void configurePumpRelay() {
 }
 
 void updatePumpSafety() {
+  digitalWrite(PIN_PUMP_RELAY, PUMP_RELAY_OFF_LEVEL);
+  pumpActualState = false;
+  return;
   bool changed = false;
   bool sensorSignalPresent = pumpWaterSignalPresent();
   bool sensorUnavailable = !sensorSignalPresent;
@@ -2122,6 +2119,10 @@ void removeLegacyDiscoveryEntities() {
   removeDiscoveryEntity("sensor", "water_level_frequency");
   removeDiscoveryEntity("sensor", "fan_min_pwm_percent");
   removeDiscoveryEntity("sensor", "eeprom_boot_count");
+  removeDiscoveryEntity("switch", "pump_enable");
+  removeDiscoveryEntity("binary_sensor", "pump_cutoff_active");
+  removeDiscoveryEntity("binary_sensor", "pump_actual_state");
+  removeDiscoveryEntity("binary_sensor", "water_sensor_unavailable_warning");
 }
 
 void onMqttConnected() {
@@ -2162,7 +2163,7 @@ void configureHomeAssistant() {
   device.setName(AUTOTERRA_HA_DEVICE_NAME);
   device.setManufacturer(AUTOTERRA_HA_MANUFACTURER);
   device.setModel(AUTOTERRA_HA_MODEL);
-  device.setSoftwareVersion("ha-light-runtime-13r4");
+  device.setSoftwareVersion("ha-light-runtime-13r5");
 
 
   waterLevelSensor.setName("Water Level");
